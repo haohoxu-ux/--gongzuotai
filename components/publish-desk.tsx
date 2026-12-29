@@ -327,8 +327,8 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
         <PlanCovers red={account.platform==="小红书"} plan={row?.plan} changes={coverChanges} onChange={setCoverChanges} onLoading={setReading}/>
         <label>计划时间（北京时间）<input type="datetime-local" name="when" required value={when} onChange={e=>setWhen(e.target.value)}/></label>
         {clash&&<p role="status" className="plan-clash">同一时间已有《{clash.title}》。可以调整时间，或保留两条计划。</p>}
-        {(engine?.available||row?.plan?.timed)&&<label className="verify-account"><input type="checkbox" name="timed" defaultChecked={row?.plan?.timed}/>上传时一并填写平台定时（提前 2 小时至 14 天）</label>}
-        <p className="flight-note">保存后同步到发布队列。到点提醒，最后由你在平台确认。</p>
+        <label className="verify-account"><input type="checkbox" name="timed" defaultChecked={row?!!row.plan?.timed:true}/>上传时同步平台定时（以平台允许的时间为准）</label>
+        <p className="flight-note">取消勾选后，计划时间仅用于本机提醒。保存只加入队列，上传后由你在平台确认。</p>
         {repeated&&<label className="verify-account"><input type="checkbox" checked={repeat} onChange={e=>setRepeat(e.target.checked)}/>保留原发布记录，确认另建草稿</label>}
         <button className="light-action" disabled={reading||busy||(repeated&&!repeat)}><FileVideo size={16}/>{busy?"保存中…":"保存本机计划"}</button>
       </form>:row&&<div className="plan-detail">
@@ -395,10 +395,10 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
   </section>
     <div className="queue-column">
     <PlanExecution highlight={highlight} point={point} plans={entries.flatMap(r=>r.plan?[r.plan]:[])} jobs={jobs} account={account} offline={offline} outdated={outdated}
-      connected={!!link?.handle} plugin={!!engine?.available}
+      connected={!!link?.handle}
       onOpen={(p,mode)=>show({...p,plan:p},mode==="edit",mode!=="edit",mode==="upload")}/>
     {full&&engine&&<details className="engine-status" data-ready={engine.available}>
-      <summary><i/>{engine.available?"麦田发布助手 "+engine.version+" · 已接入":"星舰内置填写 · 麦田暂不可用"}</summary>
+      <summary><i/>{engine.available?"麦田发布助手 "+engine.version+" · 已接入":"星舰内置填写 · 支持封面和定时"}</summary>
       <p className="flight-note">点击队列中的标题可检查账号、选择填写方式或导出麦田工程。上传填写后，在平台亲自点击发布。</p>
     </details>}
     </div>

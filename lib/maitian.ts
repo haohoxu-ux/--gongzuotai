@@ -7,7 +7,7 @@ import {randomUUID,createHash} from "node:crypto";
 import {z} from "zod";
 import {accounts,channelOf} from "./accounts.ts";
 import {connection} from "./connections.ts";
-import {database,directory,getPlan,mediaPath,readReport,saveReport,slotOf} from "./desktop-store.ts";
+import {database,directory,getPlan,mediaPath,readReport,savedCover,saveReport,slotOf} from "./desktop-store.ts";
 import {parseReport,type Work,type LocalReport} from "./local-report.ts";
 import {readStudio} from "./studio-reader.ts";
 import {dispatchList} from "./delivery.ts";
@@ -44,7 +44,18 @@ export async function exportProject(slot:string,input:unknown){
   try{
     await validateVideo(mediaPath(current.media),current.plan.filename);
     const bundle=project(current.plan,account.platform,episode);
+    if(current.plan.timed&&!bundle.schedule)throw Error("计划时间已过，请修改时间或取消定时后再导出。");
     await mkdir(/* turbopackIgnore: true */ dir,{recursive:true});
+    const fields=bundle.platforms[platformKeys[account.platform]];
+    for(const aspect of current.plan.coverKeys??[]){
+      const image=savedCover(slot,id,aspect);
+      if(!image)throw Error("已保存的封面缺失，请重新编辑计划。");
+      const filename="封面/cover-"+aspect+(image.mime==="image/png"?".png":".jpg");
+      await mkdir(/* turbopackIgnore: true */ join(dir,"封面"),{recursive:true});
+      await writeFile(/* turbopackIgnore: true */ join(dir,filename),image.bytes,{flag:"wx"});
+      bundle.covers[aspect]=filename;
+      fields.covers.push(aspect);
+    }
     await copyFile(/* turbopackIgnore: true */ mediaPath(current.media),/* turbopackIgnore: true */ join(dir,bundle.video),1);
     if(getPlan(slot,id)?.plan.version!==version||connection(slot).revision!==binding.revision)throw Error("计划或账号已变更，未生成工程。");
     await writeFile(/* turbopackIgnore: true */ join(dir,"publish.json"),JSON.stringify(bundle,null,2),{flag:"wx"});

@@ -11,6 +11,7 @@ import {checkCaption} from "./plan-check.ts";
 import {requireHandle} from "./identity.ts";
 import {openComposer,prepareFields,requireComposer,checkRedOwner,checkPlatformOwner} from "./composer.ts";
 
+import {fillExtras,validatePictures} from "./publish-extras.ts";
 import {checkMaitian,fillMaitian} from "./maitian-engine.ts";
 
 const base={id:z.uuid(),version:z.int().positive()};
@@ -63,8 +64,12 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
     if(op.revision!==target.revision)throw Error("账号已变化，请重新打开计划。");
     checkCaption(plan,account.platform);
     await validateVideo(mediaPath(media),plan.filename);
-    const schedule=op.engine==="maitian"?checkMaitian(plan,account.platform).data.schedule:undefined;
-    if(op.action==="prepare"&&op.timed&&!schedule)throw Error("定时时间已变化，请重新核对。");
+    if(op.engine==="maitian")checkMaitian(plan,account.platform);
+    const schedule=plan.date+"T"+plan.time+":00+08:00";
+    if(op.action==="prepare"){
+      if((op.timed??plan.timed)&&Date.parse(schedule)<=Date.now())throw Error("计划时间已过，请修改定时或明确取消本次定时。");
+      await validatePictures(account.platform,op.covers);
+    }
     const page=await open(account.platform,profile,target.handle);
     requireComposer(page,account.platform);
     const matched=account.platform==="小红书"||(op.action==="prepare"||!!op.verifyOwner)&&await checkPlatformOwner(page,account.platform,target.handle);
@@ -80,8 +85,9 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
   }
   const session=previews.get(op.key);
   if(!session||session.id!==id||session.slot!==slot||session.version!==version||target.revision!==session.revision)throw Error("发布页已过期、关闭或账号已变更，请重新打开。");
-  if(session.engine!=="maitian"&&(op.timed||op.covers))throw Error("请先选择麦田发布助手。");
-  if(session.engine==="maitian"&&plan.coverKeys?.length){
+  const timed=op.timed??plan.timed??false;
+  if(timed&&Date.parse(plan.date+"T"+plan.time+":00+08:00")<=Date.now())throw Error("计划时间已过，请重新核对。");
+  if(plan.coverKeys?.length){
     op.covers??={};
     for(const aspect of plan.coverKeys){
       if(op.covers[aspect])continue;
@@ -90,6 +96,8 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
       op.covers[aspect]=new File([image.bytes],"cover."+(image.mime==="image/png"?"png":"jpg"),{type:image.mime});
     }
   }
+  const images=await validatePictures(account.platform,op.covers);
+  if(connection(slot,pilot).revision!==session.revision||getPlan(slot,id)?.plan.version!==version)throw Error("账号或计划已变化，请重新核对。");
   if(db.prepare("SELECT 1 FROM dispatches WHERE slot=? AND state='preparing'").get(slot))
     throw Error("此账号正在准备另一条视频，请稍后再试。");
   previews.delete(op.key);
@@ -114,12 +122,17 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
       started=true;
     };
     const plugin=session.engine==="maitian";
-    const result=plugin?await fillMaitian(session.page,account.platform,file,plan,begin,!!op.timed,op.covers):
+    const result=plugin?await fillMaitian(session.page,account.platform,file,plan,begin,false):
       await fill(session.page,account.platform,file,plan.title,plan.body,begin);
-    const missing="warnings" in result&&Array.isArray(result.warnings)&&result.warnings.length?
-      "请手动核对"+result.warnings.join("、")+"。":"";
-    const filled=result.filled.length?"已填写"+result.filled.join("、")+"。":"请手动填写标题和文案。";
-    finish(result.complete?"ready":"partial",(plugin?"麦田助手":"星舰内置")+"已选择视频。"+filled+missing+"请在平台检查上传进度、封面、内容和时间，最后亲自点击发布。");
+    // Both desktop and standalone use the same cover/time pipeline, independent of extension availability.
+    const extra=await fillExtras(session.page,account.platform,plan,images,timed,()=>{
+      if(connection(slot,pilot).revision!==session.revision||getPlan(slot,id)?.plan.version!==version)throw Error("账号或计划已变化");
+    });
+    const warnings=[...("warnings" in result&&Array.isArray(result.warnings)?result.warnings:[]),...extra.warnings];
+    const fields=[...result.filled,...extra.filled];
+    const filled=fields.length?"已填写"+fields.join("、")+"。":"请手动填写标题和文案。";
+    const missing=warnings.length?"请手动核对"+warnings.join("、")+"。":"";
+    finish(result.complete&&!warnings.length?"ready":"partial",(plugin?"麦田助手":"星舰内置")+"已选择视频。"+filled+missing+"请在平台确认上传结果，最后亲自点击发布。");
   }catch(error){
     if(started)finish("partial","视频可能已经开始上传。请在平台核对并手动补齐，工作台不会重传。");
     else{

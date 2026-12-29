@@ -18,9 +18,9 @@ function Countdown({plan}:{plan:Plan}){
   return <span className="countdown"><AlarmClock size={14}/>距计划 {seconds>=86400?Math.floor(seconds/86400)+"天 ":""}{time}</span>;
 }
 
-export function PlanExecution({plans,jobs,account,connected,plugin,outdated,offline,onOpen,highlight,point}:{
+export function PlanExecution({plans,jobs,account,connected,outdated,offline,onOpen,highlight,point}:{
   highlight:string;point:(id:string)=>void;
-  plans:Plan[];jobs:Dispatch[];account:Account;connected:boolean;plugin:boolean;outdated:boolean;offline:boolean;
+  plans:Plan[];jobs:Dispatch[];account:Account;connected:boolean;outdated:boolean;offline:boolean;
   onOpen:(plan:Plan,mode:"edit"|"check"|"upload")=>void;
 }){
   const [clock,setClock]=useState(Date.now);
@@ -41,7 +41,7 @@ export function PlanExecution({plans,jobs,account,connected,plugin,outdated,offl
     if(!p.filename)return ["edit","添加视频"];
     try{checkCaption(p,account.platform)}catch{return ["edit","补充内容"]}
     const delay=Date.parse(p.date+"T"+p.time+":00+08:00")-clock;
-    if(!connected||outdated||(!plugin&&p.coverKeys?.length)||p.timed&&(!plugin||delay<=7200000||delay>=14*86400000))
+    if(!connected||outdated||p.timed&&delay<=0)
       return ["check",connected?"发布检查":"连接账号"];
     return ["upload","上传填写"];
   }
@@ -57,7 +57,7 @@ export function PlanExecution({plans,jobs,account,connected,plugin,outdated,offl
     {left?<div className="launch-list">{pending.map((p,i)=>{
       const [mode,label]=action(p);
       const s=state(p);
-      const info=s==="ready"?"已填写 · 等你在平台发布":s==="exported"?"已交麦田":s==="partial"?"内容待核对":s==="preparing"?"正在上传":s==="queued"?"已排期":s==="sending"?"提交中":s==="unknown"?"请核实平台结果":p.date.slice(5).replace("-","/")+"  "+p.time+(p.timed?" · 定时":"");
+      const info=s==="ready"?"已填写 · 等你在平台发布":s==="exported"?"已交麦田":s==="partial"?"内容待核对":s==="preparing"?"正在上传":s==="queued"?"已排期":s==="sending"?"提交中":s==="unknown"?"请核实平台结果":p.date.slice(5).replace("-","/")+"  "+p.time+(p.timed?" · 定时":" · 仅提醒");
       return <div key={p.id} className="launch-row" data-paired={highlight===p.id}
         onMouseEnter={()=>point(p.id)} onMouseLeave={()=>point("")} onFocus={()=>point(p.id)} onBlur={()=>point("")}>
         <button className="launch-target" title={p.title+" · 查看、编辑或删除"} aria-label={"发布检查 "+p.title} onClick={()=>onOpen(p,"check")}>

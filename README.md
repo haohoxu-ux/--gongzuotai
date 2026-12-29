@@ -1,8 +1,8 @@
 # 学识教育 · 星舰驾驶舱
 
-**[下载 Windows 64 位安装程序（.exe）](https://github.com/haohoxu-ux/--gongzuotai/releases/download/v0.1.1/Xueshi-Starship-0.1.1-Windows-x64-Setup.exe)**　｜　[免安装便携版（.zip）](https://github.com/haohoxu-ux/--gongzuotai/releases/download/v0.1.0/Xueshi-Starship-0.1.0-Windows-x64-Portable.zip)　｜　[版本说明与校验值](https://github.com/haohoxu-ux/--gongzuotai/releases/tag/v0.1.1)
+**[下载 Windows 64 位安装程序（.exe）](https://github.com/haohoxu-ux/--gongzuotai/releases/download/v0.1.2/Xueshi-Starship-0.1.2-Windows-x64-Setup.exe)**　｜　[免安装便携版（.zip）](https://github.com/haohoxu-ux/--gongzuotai/releases/download/v0.1.2/Xueshi-Starship-0.1.2-Windows-x64-Portable.zip)　｜　[版本说明与校验值](https://github.com/haohoxu-ux/--gongzuotai/releases/tag/v0.1.2)
 
-双击 v0.1.1 安装程序，在「安装位置」输入路径（例如 `D:\学识教育\星舰驾驶舱`）或点击「浏览」选择磁盘、文件夹。选好后点击「立即安装」，完成后点击「打开驾驶舱」。选择盘根目录会自动使用 XueshiStarship 子目录。请选择新目录或空目录，安装程序不会覆盖原有安装，也不会自动迁移旧数据。便携版沿用 v0.1.0。可选创建桌面快捷方式。使用安装版或便携版无需单独安装 Node.js、pnpm 或 Agent。平台登录需要浏览器和网络。安装程序尚未数字签名，请核对发布页的 SHA-256。
+双击 v0.1.2 安装程序，在「安装位置」输入路径（例如 `D:\学识教育\星舰驾驶舱`）或点击「浏览」选择磁盘、文件夹。选好后点击「立即安装」，完成后点击「打开驾驶舱」。选择盘根目录会自动使用 XueshiStarship 子目录。请选择新目录或空目录，安装程序不会覆盖原有安装，也不会自动迁移旧数据。新版使用本机端口 3012，可与旧版独立运行。封面与定时无需额外安装麦田助手，平台不接受时仍需人工核对。可选创建桌面快捷方式。使用安装版或便携版无需单独安装 Node.js、pnpm 或 Agent。平台登录需要浏览器和网络。安装程序尚未数字签名，请核对发布页的 SHA-256。
 
 面向升学咨询团队的 Windows 本地视频运营工作台。支持三位老师、十一个账号位，覆盖抖音、小红书和视频号。日常使用无需接入 Agent。
 
@@ -57,7 +57,7 @@ if ($LASTEXITCODE -eq 0) { node scripts/portable.mjs ("orbit-" + [DateTimeOffset
 
 ### 构建中文安装程序
 
-先将上一步的便携目录内容压缩为 `release/学识教育·星舰驾驶舱-Windows-x64.zip`，确保启动程序与 app 文件夹位于压缩包根目录。使用 PowerShell 7 在项目根目录运行 `./scripts/build-installer.ps1`，安装程序会输出到 release 目录。
+先将上一步的便携目录内容压缩为 `release/Xueshi-Starship-0.1.2-Windows-x64-Portable.zip`，确保启动程序与 app 文件夹位于压缩包根目录。使用 PowerShell 7 在项目根目录运行 `./scripts/build-installer.ps1`，安装程序会输出到 release 目录。
 
 ## 原版演示路线
 

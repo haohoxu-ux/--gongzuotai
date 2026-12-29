@@ -9,13 +9,13 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("学识教育 · 星舰驾驶舱安装程序")]
 [assembly: AssemblyProduct("星舰驾驶舱")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.1.2.0")]
 
 class StarshipInstaller {
     const string Product="学识教育·星舰驾驶舱";
     const string Launcher=Product+".exe";
     static string Target=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","XueshiStarship");
-    static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product+".lnk");
+    static string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product+".lnk");
 
     static string Destination(string raw) {
         string value=raw.Trim().Trim('"').Replace('/','\\');
@@ -108,11 +108,13 @@ class StarshipInstaller {
                 using(var p=Process.Start(info)){return p.WaitForExit(45000)?p.ExitCode:3;}
             }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 4;}
         }
+        if(Directory.Exists(Target)) Target+="-0.1.2";
+        if(File.Exists(Shortcut)) Shortcut=Path.Combine(Path.GetDirectoryName(Shortcut),Product+" 0.1.2.lnk");
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var form=new Form{Text=Product+" 安装",ClientSize=new Size(560,360),StartPosition=FormStartPosition.CenterScreen,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,Font=new Font("Microsoft YaHei UI",10),Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)};
         var heading=new Label{Text=Product,Location=new Point(24,22),AutoSize=true,Font=new Font(form.Font.FontFamily,16,FontStyle.Bold)};
-        const string intro="Windows x64   ·   0.1.1    约需 120 MB 磁盘空间。\n可以直接输入路径，或点击「浏览」选择其他磁盘和文件夹。";
+        const string intro="Windows x64   ·   0.1.2    约需 120 MB 磁盘空间。\n可以直接输入路径，或点击「浏览」选择其他磁盘和文件夹。";
         var detail=new Label{Text=intro,Location=new Point(26,70),Size=new Size(510,54)};
         var caption=new Label{Text="安装位置",AutoSize=true,Location=new Point(26,130)};
         var location=new TextBox{Text=Target,Location=new Point(28,160),Width=408,AccessibleName="安装位置"};

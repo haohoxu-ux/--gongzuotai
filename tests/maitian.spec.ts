@@ -28,7 +28,7 @@ for(const platform of ["抖音","小红书","视频号"] as const){
       });
     });
     const plan={accountId:"test",id:"demo",version:1,title:"测试升学指南",body:"测试正文\n#升学",filename:"example.mp4",
-      date:new Date(Date.now()+3*86400000).toISOString().slice(0,10),time:"18:00"};
+      timed:!wx,date:new Date(Date.now()+3*86400000).toISOString().slice(0,10),time:"18:00"};
     const image=new File([new Uint8Array([137,80,78,71,13,10,26,10,1])],"cover.png",{type:"image/png"});
     let n=0;
     const run=()=>fillMaitian(page,platform,file,plan,()=>{n++},!wx,red?{"3x4":image}:{});

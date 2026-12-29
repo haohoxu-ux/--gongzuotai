@@ -36,7 +36,7 @@ export function PlanCovers({plan,red,changes,onChange,onLoading,temporary=false,
   }
   function close(){setEditing(undefined);onLoading(false)}
   return <div className="plan-covers">
-    <span>{temporary?"本次封面":"视频封面"} <small>{temporary?"仅本次上传生效":"可选 · 麦田助手填写"}</small></span>
+    <span>{temporary?"本次封面":"视频封面"} <small>{temporary?"仅本次上传生效":"可选 · 上传时同步"}</small></span>
     <div>{(["3x4","4x3"] as const).slice(0,red?1:2).map(k=>{
       const saved=plan?.coverKeys?.includes(k);
       const src=changes[k]!==undefined?changes[k]?.result:saved?coverUrl(plan!,k):null;

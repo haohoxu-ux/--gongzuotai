@@ -414,7 +414,7 @@ test("小红书创作服务平台兼容账号卡片、分行 ID 和零数据，�
   assert.ok(!visibleIdentity(card,"red"));
 });
 
-test("未安装插件时麦田预览不打开窗口，内置预览不能被追加封面或定时",async()=>{
+test("未安装插件时麦田预览不打开窗口，内置填写会在上传前拒绝无效封面",async()=>{
   const {engineStatus,handoffInput}=await import("../lib/maitian-engine.ts");
   const slot="sun-douyin",plan=testClip(slot);
   const op={action:"preview",id:plan.id,version:1,revision:connection(slot).revision};
@@ -428,13 +428,12 @@ test("未安装插件时麦田预览不打开窗口，内置预览不能被追�
     assert.equal(opened,0);
     const preview=await handoff(slot,{...op,engine:"builtin"},"",open);
     const transfer={action:"transfer",id:plan.id,version:1,key:preview.key,confirmed:true};
-    await assert.rejects(handoff(slot,{...transfer,timed:true}),/麦田发布助手/);
     const form=new FormData();
     form.set("meta",JSON.stringify(transfer));
     form.set("3x4",new File(["test"],"cover.png"));
     const parsed=await handoffInput(new Request("http://localhost/",{method:"POST",body:form,headers:{"Content-Length":"600"}}));
     assert.equal(parsed.covers["3x4"].name,"cover.png");
-    await assert.rejects(handoff(slot,parsed),/麦田发布助手/);
+    await assert.rejects(handoff(slot,parsed),/JPG 或 PNG/);
   }finally{
     if(saved===undefined)delete process.env.ORBIT_MAITIAN_HOME;
     else process.env.ORBIT_MAITIAN_HOME=saved;

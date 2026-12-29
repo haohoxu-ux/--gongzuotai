@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$zip = Join-Path $root 'release/学识教育·星舰驾驶舱-Windows-x64.zip'
-$out = Join-Path $root 'release/Xueshi-Starship-0.1.1-Windows-x64-Setup.exe'
+$zip = Join-Path $root 'release/Xueshi-Starship-0.1.2-Windows-x64-Portable.zip'
+$out = Join-Path $root 'release/Xueshi-Starship-0.1.2-Windows-x64-Setup.exe'
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
   $icon = Join-Path $root '.local/release/installer.ico'

@@ -44,7 +44,7 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
         if(info.version!==plan.version)throw Error("计划已变化，请重新打开。");
         if(live){
           const delay=Date.parse(plan.date+"T"+plan.time+":00+08:00")-Date.now();
-          setSchedule(delay>7200000&&delay<14*86400000);
+          setSchedule(delay>0);
           setInspection({repeat:info.repeat});
         }
       }).catch(e=>{if(live)setInspection({error:(e as Error).message||"视频检查失败"})});
@@ -64,12 +64,12 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
     finally{setBusy(false);setProgress("")}
   }
   async function send(step:"prepare"|"transfer"|"reset"|"done"){
-    const extra=step==="prepare"?{revision:connection?.revision,engine:plugin?"maitian":"builtin",timed:!!plugin&&timed}:
-      step==="transfer"?{key:session,timed:!!plugin&&timed}:{};
+    const extra=step==="prepare"?{revision:connection?.revision,engine:plugin?"maitian":"builtin",timed}:
+      step==="transfer"?{key:session,timed}:{};
     const meta=JSON.stringify({action:step,id:plan.id,version:plan.version,confirmed:true,...extra});
     const headers:Record<string,string>={"x-orbit":"desktop","x-orbit-build":process.env.NEXT_PUBLIC_ORBIT_BUILD||""};
     let body:FormData|string=meta;
-    if((step==="prepare"||step==="transfer")&&plugin&&selected.length){
+    if((step==="prepare"||step==="transfer")&&selected.length){
       body=new FormData();
       body.set("meta",meta);
       for(const [key,cover] of selected){
@@ -107,7 +107,7 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
     handled.current=true;
     consumed();
     if(!blocked&&!outdated&&!busy&&!inspection.repeat&&connection?.handle&&(!job||job.state==="failed")
-      &&(!plan.timed||plugin&&schedule)&&(!plan.coverKeys?.length||plugin))void run("prepare");
+      &&(!plan.timed||schedule))void run("prepare");
   });
   useEffect(()=>{
     if(!quick||!inspection)return;
@@ -140,17 +140,15 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
         <button aria-pressed={!plugin} disabled={busy} onClick={()=>{setChoice("builtin");setError("")}}>星舰内置</button>
       </div>}
       {session&&<p role="alert">平台没有显示账号 ID。请先核对专用窗口是 {connection.handle}，再继续上传。</p>}
-      {!plugin&&(plan.coverKeys?.length||plan.timed)?<p role="alert">内置填写仅上传视频和文案。封面或定时请选麦田助手，或到平台手动设置。</p>:null}
-      {plugin&&<>
+      <p>封面和定时由星舰同步。上传后请确认封面预览和时间。</p>
         <details className="mt-export">
           <summary>{plan.coverKeys?.length?"沿用计划封面 · "+plan.coverKeys.length+" 张，可临时替换":"添加封面"} {selected.length?" · 已选 "+selected.length+" 张":plan.coverKeys?.length?"":"（可选）"}</summary>
           <PlanCovers temporary disabled={busy} plan={plan} red={platform==="小红书"} changes={covers} onChange={setCovers} onLoading={setCropping}/>
         </details>
         {schedule?<label className="verify-account"><input type="checkbox" disabled={busy} checked={timed} onChange={e=>{setTimed(e.target.checked)}}/>填写定时　{plan.date} {plan.time} 北京时间</label>:
-          <><p>计划时间不在 2 小时至 14 天内，定时请在平台设置。</p>{timed&&<button className="quiet-action" onClick={()=>setTimed(false)}>本次不填写定时</button>}</>}
-      </>}
+          <><p>计划时间已过，需先编辑计划或取消本次定时。</p>{timed&&<button className="quiet-action" onClick={()=>setTimed(false)}>本次不填写定时</button>}</>}
       <p>自动打开发布页，上传视频，填写标题、正文和话题。最后由你点击发布。</p>
-      <button className="light-action" disabled={blocked||busy||cropping||!!plugin&&timed&&!schedule} onClick={()=>run("prepare")}><Upload size={16}/>{session?"账号正确，继续上传并填写":"上传到"+platform+"并自动填写"}</button></>}
+      <button className="light-action" disabled={blocked||busy||cropping||timed&&!schedule} onClick={()=>run("prepare")}><Upload size={16}/>{session?"账号正确，继续上传并填写":"上传到"+platform+"并自动填写"}</button></>}
     {(!prepared||job?.state==="exported")&&!session&&job?.state!=="preparing"&&<details className="mt-export"><summary>导出到麦田工作台</summary>
       <p>生成单平台工程，在麦田中选择下方目录。请先核对插件当前登录账号，避免两边重复上传。</p>
       {bundle?<><input readOnly aria-label="麦田工程目录" value={bundle.dir} onFocus={e=>e.currentTarget.select()}/>
