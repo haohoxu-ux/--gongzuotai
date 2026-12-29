@@ -251,8 +251,7 @@ test("保存投递规则并在独立账号导入分析报表",async({page})=>{
   await expect(page.getByLabel("回传来源")).toHaveValue("csv");
   await expect(page.getByLabel("每日读取")).not.toBeChecked();
   await expect(page.locator(".day-table")).toContainText("123");
-  await page.getByLabel("回传来源").selectOption("mt");
-  await expect(page.getByLabel("麦田数据库路径")).toBeVisible();
+  await expect(page.getByLabel("回传来源").locator("option")).toHaveCount(2);
   await page.screenshot({path:"test-results/daily.png"});
   await expect(page.getByText(/播放中位数/)).toContainText("123");
 });
@@ -378,10 +377,9 @@ test("专用窗口换号后，首页昵称、周数据和计划同时切换",asy
 
 test("一键打开并上传填写，账号匹配后自动衔接，不触发平台发布",async({page})=>{
   const slot="yang-red",connection={opened:true,handle:"demo-red",revision:"test-rev",delivery:false};
-  const engine={available:true,version:"0.7.1"};
   const calls:string[]=[];
   let showPlan=false;
-  const plan={accountId:slot,id:"clip",title:"验证麦田集成",version:1,filename:"demo.mp4",body:"模拟正文",date:"2099-01-01",time:"10:00"};
+  const plan={accountId:slot,id:"clip",title:"验证星舰上传",version:1,filename:"demo.mp4",body:"模拟正文",date:"2099-01-01",time:"10:00"};
   await page.route("**/api/local/"+slot+"*",async route=>{
     const req=route.request(),params=new URL(req.url()).searchParams;
     if(params.has("inspect"))return route.fulfill({json:{version:1,repeat:false}});
@@ -391,26 +389,21 @@ test("一键打开并上传填写，账号匹配后自动衔接，不触发平�
       const op=req.postDataJSON();
       calls.push(op.action);
       expect(op.action).toBe("prepare");
-      expect(op.engine).toBe("maitian");
+      expect(op.engine).toBe("builtin");
       expect(op.revision).toBe(connection.revision);
       expect(req.headers()["x-orbit-build"]).toBeTruthy();
       expect(op.confirmed).toBe(true);
       return route.fulfill({json:{jobs:[{id:plan.id,state:"ready",note:"已选择模拟视频"}]}});
     }
-    return route.fulfill({json:{engine,handle:connection.handle,connection,jobs:[],plans:showPlan?[plan]:[]}});
+    return route.fulfill({json:{handle:connection.handle,connection,jobs:[],plans:showPlan?[plan]:[]}});
   });
   await page.goto("/accounts/"+slot+"/publish");
-  await expect(page.getByText("麦田发布助手 0.7.1 · 已接入")).toBeVisible();
   await expect(page.getByText("添加第一条发布计划")).toBeVisible();
   showPlan=true;
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
   await page.getByRole("button",{name:"发布检查 "+plan.title}).click();
   const modal=page.getByRole("dialog",{name:"计划详情"});
-  const assistant=modal.getByRole("button",{name:"麦田助手",exact:true});
-  await expect(assistant).toHaveAttribute("aria-pressed","true");
-  await modal.getByRole("button",{name:"星舰内置"}).click();
-  await expect(assistant).toHaveAttribute("aria-pressed","false");
-  await assistant.click();
+  await expect(modal.getByRole("group",{name:"填写方式"})).toHaveCount(0);
   await expect(modal.getByText(/添加封面/)).toBeVisible();
   await expect(modal.getByRole("button",{name:/仅查看|前往小红书|打开小红书发布页/})).toHaveCount(0);
   expect(calls).toEqual([]);
@@ -537,7 +530,7 @@ test("队列只在点击后上传一次，人工确认后计数完成",async({pa
       state=calls.at(-1)==="done"?"manual":"ready";
       return route.fulfill({json:{jobs:jobs()}});
     }
-    return route.fulfill({json:{handle:conn.handle,connection:conn,plans:[plan],jobs:jobs(),engine:{available:true,version:"test"}}});
+    return route.fulfill({json:{handle:conn.handle,connection:conn,plans:[plan],jobs:jobs()}});
   });
   await page.goto("/?account="+slot);
   await expect(page.locator(".launch-ring")).toContainText("0%");
@@ -794,4 +787,38 @@ test("已手动发布的计划可归档恢复，误标可撤销且不会再次�
   await page.getByText("确认恢复待发布").click();
   await expect(page.locator(".launch-row")).toContainText("已完成演示");
   await expect(page.locator(".launch-ring")).toHaveText("0%");
+});
+
+test("视频号标题超长可预览精简建议，确认保存前不改计划或上传",async({page})=>{
+  await page.setViewportSize({width:963,height:909});
+  let uploads=0;
+  await page.route("**/api/local/*?handoff*",r=>{uploads++;return r.abort()});
+  await page.goto("/?account=sun-wechat");
+  const original="去新加坡留学前，先要知道的几个阶段.",short="去新加坡留学前先要知道的几个阶段";
+  const dialog=page.getByRole("dialog");
+  await page.getByRole("button",{name:"添加发布计划"}).click();
+  await dialog.getByLabel("选择视频").setInputFiles({name:original+".mp4",mimeType:"video/mp4",buffer:movie("wechat-title")});
+  await expect(dialog.locator(".title-hint")).toContainText("超出 2 字");
+  await dialog.getByLabel("发布文案").fill("非常棒");
+  await dialog.locator('input[name="when"]').fill("2032-07-11T17:20");
+  await dialog.getByText("保存本机计划").click();
+  const queue=page.locator(".launch-row").filter({hasText:original});
+  await expect(queue).toContainText("缩短标题");
+  await queue.locator(".launch-target").click();
+  await expect(dialog.locator(".inspection")).toContainText("当前 18 字，最多 16 字，超出 2 字");
+  await page.screenshot({path:".local/title-check.png"});
+  await dialog.getByText("采用建议并编辑").click();
+  const title=dialog.getByLabel("标题",{exact:true});
+  await expect(title).toHaveValue(short);
+  await expect(dialog.getByLabel("发布文案")).toHaveValue("非常棒");
+  await dialog.getByRole("button",{name:"关闭",exact:true}).click();
+  await expect(queue).toBeVisible();
+  await queue.getByText("缩短标题").click();
+  await expect(title).toHaveValue(original);
+  await dialog.getByText("精简标点").click();
+  await expect(title).toHaveValue(short);
+  await expect(dialog.locator(".title-hint")).toContainText("16 / 16 字");
+  await dialog.getByText("保存本机计划").click();
+  await expect(page.locator(".launch-row").filter({hasText:short})).toBeVisible();
+  expect(uploads).toBe(0);
 });

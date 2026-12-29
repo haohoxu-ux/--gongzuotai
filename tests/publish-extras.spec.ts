@@ -20,7 +20,7 @@ function fixture(platform:string,reset=false,missing=false){
     (red?'<div class="post-time-switch-container"><button class="d-switch-simulator" onclick="this.classList.add(\'checked\')">定时</button></div>':'')+
     '<div class="'+(red?"post-time-wrapper":wx?"post-time-wrap":"schedule-part")+'"><label><input type="radio">'+(wx?"定时":"定时发布")+'</label><input class="semi-input" type="text"></div>'+
     '<div class="vertical-cover-wrap cover"><img alt="封面"><button class="'+(wx?"edit-btn":red?"cover-edit-entry-text":"entry")+'" onclick="this.parentElement.nextElementSibling.hidden=false">'+(wx?"编辑":red?"编辑封面":"选择封面")+'</button></div>'+
-    '<section role="dialog" hidden><div><label>参考图<input type=file accept="image/*"></label></div><button onclick="this.dataset.clicked=1">设置竖封面</button><div><label>上传封面<input type=file accept="image/*" id="correct"></label></div>'+
+    '<section role="dialog" hidden><div><label>参考图<input type=file accept="image/*"></label></div><button onclick="this.dataset.clicked=1">设置竖封面</button><div><label>上传封面<input type=file accept="image/*" hidden aria-hidden="true" class="semi-upload-hidden-input" id="correct"></label></div>'+
     '<button id="apply">'+(wx?"确认":"完成")+'</button></section><button type=submit onclick="document.title=\'submitted\'">发布</button>';
   return '<!doctype html><title>local</title>'+(wx?'<wujie-app><template shadowrootmode="open">'+form+'</template></wujie-app>':form)+
     '<script>const r=document.querySelector("wujie-app")?.shadowRoot||document; r.querySelector("#apply").onclick=()=>{r.querySelector("section").hidden=true;'+
@@ -40,8 +40,8 @@ for(const platform of ["抖音","小红书","视频号"] as const){
     await expect(page).toHaveTitle("local");
   });
 }
-test("抖音 · 已保存计划经过真实数据库和内置上传，平台清空定时或封面未生效时标出待补全",async({page,context})=>{
-  test.setTimeout(60000);
+test("抖音 · 已保存计划经过真实数据库和内置上传，保存封面清空定时后重新填写，丢失封面标出待补全",async({page,context})=>{
+  test.setTimeout(90000);
   const {commitPlan,mediaPath,directory}=await import("../lib/desktop-store.ts");
   expect(directory).toBe(isolated+".desktop");
   const {updateConnection,connection}=await import("../lib/connections.ts");
@@ -59,11 +59,99 @@ test("抖音 · 已保存计划经过真实数据库和内置上传，平台清�
     await page.goto(url);
     const result=await handoff(slot,{action:"prepare",confirmed:true,engine:"builtin",id,version:1,revision},"",async()=>page);
     const job=result.jobs.find(x=>x.id===id)!;
-    expect(job.state,job.note).toEqual(mode==="完整"?"ready":"partial");
+    const {snapshot}=await import("../lib/copilot.ts");
+    const records=snapshot(slot,id).entries[0].steps;
+    expect(records.find(s=>s.label==="竖封面")?.status).toBe(missing?"待核对":"通过");
+    expect(records.find(s=>s.label==="定时")?.status).toBe("通过");
+    await expect(page.locator(".semi-input")).toHaveValue(when.date+" "+when.time);
+    expect(JSON.stringify(records)).not.toContain(handle);
+    expect(JSON.stringify(records)).not.toContain("真实计划测试");
+    expect(job.state,job.note).toEqual(missing?"partial":"ready");
     expect(job.note).toContain(when.date+" "+when.time);
     if(missing)expect(job.note).toContain("预览未确认");
     await expect(page.locator('input[accept="video/mp4"]')).toHaveValue(/mp4$/);
     await expect(page.locator("#correct")).toHaveValue(/cover-3x4.png$/);
     await expect(page).toHaveTitle("local");
   }
+});
+test("小红书只有标签时用标题作正文，保留话题及已有文案",async()=>{
+  const {checkCaption}=await import("../lib/plan-check.ts");
+  expect(checkCaption({...plan,body:"#留学 #本科"},"小红书")).toEqual({body:plan.title,topics:["留学","本科"]});
+  expect(checkCaption(plan,"小红书").body).toBe(plan.body);
+});
+test("小红书平台换成另一张图片时，即使地址改变也不算成功",async({page})=>{
+  const url=composerURL("小红书");
+  const html=fixture("小红书").replace('r.querySelector("#correct").files[0]','new Blob([Uint8Array.from(atob("'+png+'"),c=>c.charCodeAt(0))],{type:"image/png"})');
+  await page.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));
+  await page.goto(url);
+  const image=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=150;c.height=200;const ctx=c.getContext("2d")!;ctx.fillStyle="red";ctx.fillRect(0,0,150,200);return c.toDataURL().split(",")[1]});
+  const pics=await validatePictures("小红书",{"3x4":new File([Buffer.from(image,"base64")],"actual.png")});
+  const result=await fillExtras(page,"小红书",plan,pics,false,()=>{});
+  expect(result.warnings.join("")).toContain("预览未确认");
+  expect(result.filled).toEqual([]);
+  await expect(page).toHaveTitle("local");
+});
+test("小红书延迟显示裁剪控件后确认3∶4并比对整张竖图",async({page})=>{
+  const url=composerURL("小红书");
+  const html=fixture("小红书").replace('<button id="apply">','<button id="crop" hidden onclick="document.querySelector(\'#ratio\').hidden=false">裁剪</button><button hidden id="ratio" onclick="this.dataset.selected=1">3∶4</button><button id="apply">')
+    .replace('<script>','<script>document.querySelector("#correct").onchange=()=>setTimeout(()=>document.querySelector("#crop").hidden=false,2700);');
+  await page.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));
+  await page.goto(url);
+  const image=await page.evaluate(()=>{
+    const c=document.createElement("canvas");c.width=240;c.height=320;
+    const ctx=c.getContext("2d")!;
+    ctx.fillStyle="#8f2233";ctx.fillRect(0,0,240,130);
+    ctx.fillStyle="#055da8";ctx.fillRect(0,130,240,190);
+    return c.toDataURL().split(",")[1];
+  });
+  const pics=await validatePictures("小红书",{"3x4":new File([Buffer.from(image,"base64")],"portrait.png")});
+  const result=await fillExtras(page,"小红书",plan,pics,false,()=>{});
+  await expect(page.locator("#ratio")).toHaveAttribute("data-selected","1");
+  expect(result.warnings).toEqual([]);
+  await expect(page).toHaveTitle("local");
+});
+test("抖音 · 上传进度延迟显示，先等待上传稳定再填写，时间被页面清空仅补填一次",async({page})=>{
+  const url=composerURL("抖音");
+  const html=fixture("抖音").replace("<script>",`<div id="progress"></div><script>
+    const field=document.querySelector(".semi-input");
+    let writes=0;
+    field.oninput=()=>{
+      field.dataset.writes=String(++writes);
+      if(!window.done)field.dataset.early="yes";
+      if(writes===1)setTimeout(()=>field.value="",800);
+    };
+    setTimeout(()=>document.querySelector("#progress").textContent="上传中 34%",400);
+    setTimeout(()=>{document.querySelector("#progress").textContent="上传成功"; window.done=true},1700);
+  `);
+  await page.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));
+  await page.goto(url);
+  const result=await fillExtras(page,"抖音",plan,{},true,()=>{});
+  await expect(page.locator(".semi-input")).not.toHaveAttribute("data-early","yes");
+  await expect(page.locator(".semi-input")).toHaveValue(when.date+" "+when.time);
+  await expect(page.locator(".semi-input")).toHaveAttribute("data-writes","2");
+  expect(result.warnings).toEqual([]);
+  await expect(page).toHaveTitle("local");
+});
+test("抖音 · 平台拒绝定时要提示，不能标为成功或点击发布",async({page})=>{
+  const url=composerURL("抖音");
+  const html=fixture("抖音").replace('class="semi-input"','aria-invalid="true" class="semi-input"');
+  await page.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));
+  await page.goto(url);
+  const result=await fillExtras(page,"抖音",plan,{},true,()=>{});
+  expect(result.warnings.join("")).toContain("定时");
+  expect(result.filled).toEqual([]);
+  await expect(page).toHaveTitle("local");
+});
+test("只读时间框只在明确的日期和时分列表内操作",async({page})=>{
+  const url=composerURL("抖音");
+  const [h,m]=when.time.split(":");
+  const html=fixture("抖音").replace('class="semi-input"','readonly class="semi-input" onclick="document.querySelector(\'.semi-datepicker\').hidden=false"')+
+    '<div class="semi-datepicker" hidden><span data-date="'+when.date+'">当天</span><div data-unit="hour"><span>'+h+'</span></div><div data-unit="minute"><span>'+m+'</span></div><button type="button" id="ok">确定</button></div>'+
+    `<script>document.querySelector("#ok").onclick=()=>{document.querySelector(".semi-input").value="${when.date} ${when.time}";document.querySelector(".semi-datepicker").hidden=true}</script>`;
+  await page.route("**/*",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:html}));
+  await page.goto(url);
+  const result=await fillExtras(page,"抖音",plan,{},true,()=>{});
+  expect(result.warnings).toEqual([]);
+  await expect(page.locator(".semi-input")).toHaveValue(when.date+" "+when.time);
+  await expect(page).toHaveTitle("local");
 });

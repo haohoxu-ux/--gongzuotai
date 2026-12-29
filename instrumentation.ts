@@ -4,7 +4,7 @@ export async function register(){
     startInbox();
     const {restoreHandoffs}=await import("./lib/handoff");
     restoreHandoffs();
-    const {startReturns}=await import("./lib/maitian");
+    const {startReturns}=await import("./lib/daily");
     startReturns();
     const {startWeekly}=await import("./lib/weekly");
     startWeekly();

@@ -33,7 +33,7 @@ static class Orbit {
     static int Main(string[] args) {
         bool checking = args.Length>0 && args[0]=="--check";
         bool background = args.Length>0 && args[0]=="--background";
-        int port = checking ? 3226 : portable ? 3012 : 3000;
+        int port = checking ? 3226 : portable ? 3017 : 3000;
         url = "http://127.0.0.1:"+port;
         try {
             if(Ready()) {

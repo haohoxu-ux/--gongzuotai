@@ -38,7 +38,7 @@ export function teamData(pilot:DouyinData|null){
         highlight:top?top.title+" · "+top.comments+" 条评论":undefined});
     }
     const hub=db.prepare("SELECT day,source,MAX(collected) AS at,SUM(views) AS views,SUM(comments) AS comments,COUNT(*) AS n FROM returns_daily WHERE slot=? AND source IN ('mt','studio') GROUP BY day,source ORDER BY day DESC,at DESC LIMIT 1").get(slot);
-    if(hub)samples.push({source:hub.source==="mt"?"麦田回传":"作品管理页",period:hub.day+" · "+hub.n+" 篇累计",at:String(hub.at),views:hub.views as number|null,comments:hub.comments as number|null});
+    if(hub)samples.push({source:hub.source==="mt"?"历史导入":"作品管理页",period:hub.day+" · "+hub.n+" 篇累计",at:String(hub.at),views:hub.views as number|null,comments:hub.comments as number|null});
     const latest=studio?.latest;
     if(latest&&!studio.weekly)samples.push({source:"创作者首页",period:"最新作品累计",at:studio.observed,views:latest.views,comments:latest.comments});
     return {slot,handle,revision:binding?.revision??"",nickname:studio?.nickname||report?.nickname||fallback?.profile.nickname||handle,

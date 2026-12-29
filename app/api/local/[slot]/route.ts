@@ -1,3 +1,4 @@
+import {snapshot,askPilot} from "@/lib/copilot";
 import { createReadStream } from "node:fs";
 import { open, stat, unlink } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -6,7 +7,7 @@ import { z } from "zod";
 import { fingerprint,validateVideo } from "@/lib/video";
 import {insights} from "@/lib/local-insights";
 import {monitor} from "@/lib/monitor";
-import {saveWeekly,weeklyReport} from "@/lib/weekly";
+import {saveWeekly,weeklyView,reportKey} from "@/lib/weekly";
 import {exportWeek} from "@/lib/weekly-export";
 import {recordInbox,teamData} from "@/lib/team-data";
 import { hiddenPlans,relocatePlan,coverSource,savedCover,duplicate,indexLegacyClips,database,commitPlan, getPlan, listPlans, mediaPath, planSchema, readReport, removePlan, saveReport, slotOf } from "@/lib/desktop-store";
@@ -15,9 +16,9 @@ import { addFromInbox,configure,readRules,scanState } from "@/lib/inbox";
 import { loadDouyin } from "@/lib/douyin-store";
 
 import {connection,record,updateConnection} from "@/lib/connections";
-import {daily,changeReturn,exportProject,rememberReport} from "@/lib/maitian";
+import {daily,changeReturn,rememberReport} from "@/lib/daily";
 import {refreshStudio,studioProfile} from "@/lib/studio-sync";
-import {engineStatus,handoffInput} from "@/lib/maitian-engine";
+import {handoffInput} from "@/lib/publish-extras";
 import {discardHandoff,handoff} from "@/lib/handoff";
 import {dispatchList,orderDispatch} from "@/lib/delivery";
 
@@ -66,8 +67,10 @@ export async function GET(request:Request,context:Context){
   try{
     const {slot}=await context.params;
     const params=new URL(request.url).searchParams;
+    if(params.has("copilot"))return answer(snapshot(slot,params.get("plan")));
     if(slot==="weekly"){
-      const week=weeklyReport(params.get("monday")??undefined,(await loadDouyin()).douyin);
+      const key=params.has("from")||params.has("to")?reportKey(params.get("from")??"",params.get("to")??""):params.get("monday")??undefined;
+      const week=weeklyView(key,(await loadDouyin()).douyin);
       if(!params.has("xlsx"))return answer(week);
       const file=exportWeek(week);
       return new Response(new Uint8Array(file.bytes),{headers:{...headers,
@@ -102,7 +105,7 @@ export async function GET(request:Request,context:Context){
     }
     if(params.has("video"))return await video(request,slot,params.get("video")!);
     if(params.has("report"))return answer({report:readReport(slot),profile:studioProfile(slot),handle:record(slot)?.handle||""});
-    return answer({release,engine:engineStatus(account.platform),plans:listPlans(slot),hidden:hiddenPlans(slot),jobs:dispatchList(slot),connection:connection(slot,account.platform==="抖音"?(await loadDouyin()).targetId:"")});
+    return answer({release,plans:listPlans(slot),hidden:hiddenPlans(slot),jobs:dispatchList(slot),connection:connection(slot,account.platform==="抖音"?(await loadDouyin()).targetId:"")});
   }catch(error){return failure(error)}
 }
 
@@ -166,6 +169,10 @@ export async function POST(request:Request,context:Context){
     }
     const account=slotOf(slot);
     const params=new URL(request.url).searchParams;
+    if(params.has("copilot")){
+      if(request.headers.get("sec-fetch-site")!=="same-origin"||Number(request.headers.get("content-length"))>24000)return answer({},403);
+      return answer({answer:await askPilot(await request.json())});
+    }
     if(params.has("insights")){
       if(request.headers.get("sec-fetch-site")!=="same-origin")return answer({},403);
       return answer({advice:await insights(await request.json())});
@@ -174,7 +181,7 @@ export async function POST(request:Request,context:Context){
       recordInbox(slot,await request.json());
       return answer({ok:true});
     }
-    if(params.has("studio")||params.has("connection")||params.has("dispatch")||params.has("handoff")||params.has("daily")||params.has("maitian")){
+    if(params.has("studio")||params.has("connection")||params.has("dispatch")||params.has("handoff")||params.has("daily")){
       if(request.headers.get("origin")!=="http://"+request.headers.get("host")||request.headers.get("sec-fetch-site")!=="same-origin")return answer({},403);
       const pilot=account.platform==="抖音"?(await loadDouyin()).targetId:"";
       if(params.has("studio")){
@@ -183,8 +190,19 @@ export async function POST(request:Request,context:Context){
         return answer({...state,report:readReport(slot)});
       }
       if(params.has("connection"))return answer(await updateConnection(slot,await request.json(),pilot));
-      if(params.has("daily"))return answer(await changeReturn(slot,await request.json(),pilot));
-      if(params.has("maitian"))return answer(await exportProject(slot,await request.json()));
+      if(params.has("daily")){
+        const op=await request.json();
+        const from=params.get("from");
+        if(from!==null){
+          const to=params.get("to")??"";
+          const key=reportKey(from,to);
+          if(op.action!=="studio")throw Error("仅支持读取创作者后台。");
+          const row=weeklyView(key,(await loadDouyin()).douyin).rows.find(r=>r.slot===slot);
+          if(!row?.capture?.revision||op.revision!==row.capture.revision)throw Error("账号已变化，请刷新后再抓取。");
+          return answer(await changeReturn(slot,op,pilot,from,to));
+        }
+        return answer(await changeReturn(slot,op,pilot));
+      }
       if(params.has("handoff")){
         if(!release||request.headers.get("x-orbit-build")!==release)
           return answer({error:"工作台已更新，请刷新工作台再打开这条计划。",outdated:true},409);

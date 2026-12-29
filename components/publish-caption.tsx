@@ -4,14 +4,17 @@ import {useState} from "react";
 import {Hash,Plus,Sparkles,X} from "lucide-react";
 import type {Plan} from "@/lib/local-report";
 import {joinCaption,parseTopics,splitCaption,uniqueTopics} from "@/lib/topics";
+import {titleCheck} from "@/lib/plan-check";
 import {trainTopics} from "@/lib/topic-model";
 
-export function PublishCaption({title:initialTitle,caption,history,douyin,copyOnly=false,filename}:{
-  title:string;caption:string;history:Plan[];douyin:boolean;copyOnly?:boolean;filename?:string;
+export function PublishCaption({title:initialTitle,caption,history,douyin,red=false,copyOnly=false,filename}:{
+  title:string;caption:string;history:Plan[];douyin:boolean;red?:boolean;copyOnly?:boolean;filename?:string;
 }){
   const [predict]=useState(()=>trainTopics(history));
   const [override,setTitle]=useState<string>();
   const title=override??(filename?.replace(/\.(?:mov|webm|mp4)$/i,"").trim()||initialTitle);
+  const platform=douyin?"抖音":red?"小红书":"视频号";
+  const limit=titleCheck(title,platform);
   const [body,setBody]=useState(()=>splitCaption(caption).body);
   const [manual,setManual]=useState(()=>splitCaption(caption).topics);
   const [input,setInput]=useState("");
@@ -37,8 +40,15 @@ export function PublishCaption({title:initialTitle,caption,history,douyin,copyOn
   }
   return <>
     {!copyOnly&&<>
-      <label>标题<input name="title" required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)} autoComplete="off" placeholder="选择视频后自动读取文件名，可修改"/></label>
-      <label>发布文案<textarea value={body} onChange={e=>setBody(e.target.value)} rows={3} maxLength={6500} placeholder="写一段作品介绍"/></label>
+      <div className="plan-title-field">
+      <label><span>标题<small>{platform} · {limit.min>1?limit.min+"–":""}{limit.max} 字{limit.min===1?"以内":""}</small></span>
+        <input name="title" aria-label="标题" aria-invalid={!!title&&!!limit.issue} required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)} autoComplete="off" placeholder="选择视频后自动读取文件名，可修改"/></label>
+      <div className="title-hint" aria-live="polite" data-warn={!!title&&!!limit.issue}>
+        <span>{title&&limit.issue?limit.issue:limit.length+" / "+limit.max+" 字"}</span>
+        {limit.suggestion&&<button type="button" onClick={()=>setTitle(limit.suggestion)}>精简标点</button>}
+      </div>
+      </div>
+      <label>发布文案<textarea value={body} onChange={e=>setBody(e.target.value)} rows={3} maxLength={6500} placeholder={red?"留空时自动用标题作为正文":"写一段作品介绍"}/></label>
       <input type="hidden" name="body" value={value}/>
     </>}
     <div className="topic-editor" role="group" aria-label="发布话题">

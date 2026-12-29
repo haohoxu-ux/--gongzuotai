@@ -34,7 +34,7 @@ function Chart({d}:{d:Monitor}){
   const selected=index??values.findLastIndex(v=>v!=null);
   return <section className="mon-card mon-chart">
     <header><h2><Activity size={18}/>每日变化</h2><div>{(["views","comments"] as const).map(k=><button key={k} aria-pressed={metric===k} onClick={()=>pick(k)}>{k==="views"?"播放":"评论"}</button>)}</div></header>
-    <p>{known?date(d.days[selected].day)+"　"+(values[selected]==null?"无可比记录":num(values[selected])+" · "+(metric==="views"?d.days[selected].n:d.days[selected].replies)+" 条可比作品")+"　"+(d.source==="csv"?"导入报表":d.source==="mt"?"麦田":"创作者后台"):"尚无连续两天的同作品记录"}</p>
+    <p>{known?date(d.days[selected].day)+"　"+(values[selected]==null?"无可比记录":num(values[selected])+" · "+(metric==="views"?d.days[selected].n:d.days[selected].replies)+" 条可比作品")+"　"+(d.source==="csv"?"导入报表":d.source==="mt"?"历史导入":"创作者后台"):"尚无连续两天的同作品记录"}</p>
     <div className="mon-bars" onMouseLeave={()=>hover(undefined)}>{d.days.map((v,i)=>{
       const n=values[i];
       return <button key={v.day} onFocus={()=>hover(i)} onMouseEnter={()=>hover(i)} onClick={()=>hover(i)} aria-pressed={i===selected}>

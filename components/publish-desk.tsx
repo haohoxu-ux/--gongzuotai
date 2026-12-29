@@ -10,7 +10,7 @@ import type {Plan} from "@/lib/local-report";
 import type {Report} from "@/lib/douyin-snapshot";
 import {BrandIcon} from "./planet";
 
-import {ManualPublish,type EngineStatus} from "./manual-publish";
+import {ManualPublish} from "./manual-publish";
 import {CaptionPreview,PublishCaption} from "./publish-caption";
 import {splitCaption} from "@/lib/topics";
 import {OpenCenter} from "./connect-account";
@@ -20,7 +20,7 @@ import {coverUrl,PlanCovers,SavedCovers,type CoverChanges} from "./plan-covers";
 import {QueueSettings} from "./queue-settings";
 import {canRemovePlan} from "@/lib/plan-actions";
 import type {Dispatch} from "@/lib/delivery";
-const labels={exported:"已交麦田",preparing:"准备中",ready:"待你发布",partial:"待补全",manual:"已手动发布",queued:"已排期",sending:"提交中",sent:"已提交",failed:"未提交",unknown:"待核实"};
+const labels={exported:"历史已导出",preparing:"准备中",ready:"待你发布",partial:"待补全",manual:"已手动发布",queued:"已排期",sending:"提交中",sent:"已提交",failed:"未提交",unknown:"待核实"};
 type Entry={date:string;time:string;title:string};
 type Hidden=Entry & {id:string;version:number;state:string};
 const completed=(state?:string)=>state==="manual"||state==="sent";
@@ -61,7 +61,7 @@ async function sendPlan(plan:LocalPlan,migration=false,revision?:string,repeat=f
 async function readLocal(slot:string){
   const res=await fetch(endpoint(slot),{cache:"no-store"});
   if(!res.ok)throw Error("本机服务连接失败");
-  return (await res.json()) as {release?:string;engine?:EngineStatus;plans:Plan[];hidden?:Hidden[];jobs:Dispatch[];connection:Connection};
+  return (await res.json()) as {release?:string;plans:Plan[];hidden?:Hidden[];jobs:Dispatch[];connection:Connection};
 }
 async function migrate(slot:string){
   if(!window.indexedDB||localStorage.getItem("orbit-migrated:"+slot))return;
@@ -90,7 +90,6 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
   const [jobs,setJobs]=useState<Dispatch[]>([]);
   const [outdated,setOutdated]=useState(false);
   const [offline,setOffline]=useState(false);
-  const [engine,setEngine]=useState<EngineStatus>();
   const [link,setLink]=useState<Connection>();
   const readGeneration=useRef(0);
   const currentRevision=useRef<string|undefined>(undefined);
@@ -135,7 +134,6 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
         setPlans(result.plans);setHidden(result.hidden??[]);
         setJobs(result.jobs);
         setLink(result.connection);
-        setEngine(result.engine);
       })
         .catch(()=>{if(live&&generation===readGeneration.current)setOffline(true)});
     }
@@ -193,7 +191,7 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
     const job=r.plan&&jobs.find(j=>j.id===r.plan?.id);
     if(job)return labels[job.state];
     const passed=now && r.date+"T"+r.time<=now;
-    if(r.plan?.filename&&account.platform==="小红书"&&!splitCaption(r.plan.body).body)return "待补正文";
+
     return r.plan ? (passed?"待发布":"本机计划") : (passed?"待核实":"定时快照");
   };
   async function save(e:React.FormEvent<HTMLFormElement>){
@@ -205,7 +203,8 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
     if(title.length>120){setError("标题超过 120 字，请缩短文件名带入的标题。");return}
     if(!title){setError("请填写标题。");return}
     if(!date||!time||(date+"T"+time<=beijing()&&!(row?.plan&&date===row.date&&time===row.time))){setError("请选择未来的北京时间。");return}
-    const body=String(data.get("body")).trim();
+    let body=String(data.get("body")).trim();
+    if(account.platform==="小红书"&&!splitCaption(body).body)body=[title,body].filter(Boolean).join("\n");
     if(body.length>6500||account.platform==="抖音"&&splitCaption(body).topics.length>5)return;
     const plan:LocalPlan={coverChanges,timed:data.has("timed"),accountId:account.id,id:row?.plan?.id??crypto.randomUUID(),title,body,date,time,file,filename:keep?row?.plan?.filename:undefined,version:row?.plan?.version};
     setBusy(true);setError("");
@@ -321,7 +320,7 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
           }}/>
         </label>}
         {!row&&<button type="button" className="folder-settings" onClick={()=>{setConfiguring(true);folders.current?.showModal()}}><FolderOpen size={16}/>自动读取文件夹<ChevronRight size={15}/></button>}
-        <PublishCaption filename={prefill?.title?undefined:file?.name} key={prefill?.title??row?.plan?.id??"new"} title={row?.title??prefill?.title??""}
+        <PublishCaption red={account.platform==="小红书"} filename={prefill?.title?undefined:file?.name} key={prefill?.title??row?.plan?.id??"new"} title={row?.title??prefill?.title??""}
           caption={row?.plan?.body??prefill?.body??""} douyin={account.platform==="抖音"}
           history={plans.filter(p=>p.accountId===account.id&&p.id!==row?.plan?.id)}/>
         <PlanCovers red={account.platform==="小红书"} plan={row?.plan} changes={coverChanges} onChange={setCoverChanges} onLoading={setReading}/>
@@ -345,7 +344,10 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
         {row.plan&&job?.note&&<p role="status">{job.note}</p>}
         {executing&&row.plan&&job?.state==="queued"&&<button className="quiet-action" disabled={busy} onClick={()=>order("cancel")}>取消定时提交</button>}
         </div>
-        {(executing||job?.state==="manual")&&row.plan&&<ManualPublish quick={!!quick&&quick===link?.revision} consumed={()=>setQuick(undefined)} engine={engine} outdated={outdated} onOutdated={setOutdated} key={row.plan.id+"-"+row.plan.version+"-"+(link?.revision??"")+"-"+(job?.state??"")} account={account} plan={row.plan} connection={link} job={job} busy={busy} setBusy={setBusy} update={next=>{
+        {(executing||job?.state==="manual")&&row.plan&&<ManualPublish editTitle={locked||offline||outdated?undefined:title=>{
+          show({...row,title},true);
+          requestAnimationFrame(()=>modal.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus());
+        }} quick={!!quick&&quick===link?.revision} consumed={()=>setQuick(undefined)} outdated={outdated} onOutdated={setOutdated} key={row.plan.id+"-"+row.plan.version+"-"+(link?.revision??"")+"-"+(job?.state??"")} account={account} plan={row.plan} connection={link} job={job} busy={busy} setBusy={setBusy} update={next=>{
           readGeneration.current++;
           setJobs(next);
           if(next.some(j=>j.id===row.plan?.id&&j.state==="manual")){notify("已标记完成，可在详情中撤销误标");modal.current?.close()}
@@ -397,10 +399,6 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
     <PlanExecution highlight={highlight} point={point} plans={entries.flatMap(r=>r.plan?[r.plan]:[])} jobs={jobs} account={account} offline={offline} outdated={outdated}
       connected={!!link?.handle}
       onOpen={(p,mode)=>show({...p,plan:p},mode==="edit",mode!=="edit",mode==="upload")}/>
-    {full&&engine&&<details className="engine-status" data-ready={engine.available}>
-      <summary><i/>{engine.available?"麦田发布助手 "+engine.version+" · 已接入":"星舰内置填写 · 支持封面和定时"}</summary>
-      <p className="flight-note">点击队列中的标题可检查账号、选择填写方式或导出麦田工程。上传填写后，在平台亲自点击发布。</p>
-    </details>}
     </div>
   </>;
 }

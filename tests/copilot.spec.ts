@@ -1,0 +1,22 @@
+import {test,expect} from "@playwright/test";
+test("副驾本地问答、下载诊断图和模型设置",async({page})=>{
+  await page.goto("/?account=sun-red");
+  await page.getByRole("button",{name:"星舰副驾"}).click();
+  const d=page.getByRole("dialog",{name:"星舰副驾"});
+  await expect(d.getByText("小红书 · 发布检查")).toBeVisible();
+  await d.getByText("封面不对").click();
+  await expect(d.getByRole("status")).toContainText("无需重传视频");
+  await d.getByPlaceholder("输入问题…").fill("正文怎么填");
+  await d.getByLabel("发送问题").click();
+  await expect(d.getByRole("status")).toContainText("使用标题");
+  const dl=page.waitForEvent("download");
+  await d.getByText("保存诊断图").click();
+  expect((await dl).suggestedFilename()).toMatch(/png$/);
+  await d.getByLabel("模型设置").click();
+  await d.getByLabel("问答方式").selectOption("DeepSeek");
+  await d.getByLabel("API Key").fill("fake-test");
+  await d.getByLabel("关闭副驾").click();
+  await page.getByRole("button",{name:"星舰副驾"}).click();
+  await d.getByLabel("模型设置").click();
+  await expect(d.getByLabel("问答方式")).toHaveValue("离线帮助");
+});

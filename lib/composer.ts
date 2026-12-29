@@ -84,7 +84,7 @@ export async function waitForComposer(page:Page,platform:Platform){
 export async function checkRedOwner(page:Page,handle:string){
   return checkPlatformOwner(page,"小红书",handle);
 }
-export async function checkPlatformOwner(page:Page,platform:Platform,handle:string){
+export async function checkPlatformOwner(page:Page,platform:Platform,handle:string,keepUnknown=false){
   const home=await page.context().newPage();
   let keep=false;
   try{
@@ -124,7 +124,7 @@ export async function checkPlatformOwner(page:Page,platform:Platform,handle:stri
       if(candidate&&candidate!==handle&&Date.now()-since>=5000)break;
       await new Promise(resolve=>setTimeout(resolve,400));
     }while(Date.now()<deadline);
-    if(platform!=="小红书"&&onHome()&&cardWithoutId)return false;
+    if(platform!=="小红书"&&onHome()&&cardWithoutId){keep=keepUnknown;return false}
     keep=true;
     if(/\/login|\/verify/i.test(home.url()))throw Error(platform+"需要重新登录，请在官方窗口扫码后回来重新检查。");
     if(candidate&&candidate!==handle)throw Error(platform+"当前账号与计划不符，请核对首页账号后再切换。");

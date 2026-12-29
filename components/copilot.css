@@ -1,0 +1,22 @@
+.pilot-launch,.pilot button,.pilot-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid #39577a;border-radius:12px;background:#152941;color:#bfe1ff;padding:9px 12px;cursor:pointer;font:inherit;font-size:13px}
+.pilot-launch{position:fixed;right:18px;bottom:14px;z-index:18;border-radius:28px;box-shadow:0 4px 24px #040d1c77;background:linear-gradient(115deg,#132038,#18375a)}
+.pilot-launch:hover,.pilot button:hover{background:#234972}
+.pilot{position:fixed;inset:0 14px 0 auto;margin:auto 0;max-height:92dvh;width:min(398px,calc(100vw - 28px));padding:0 18px 15px;box-sizing:border-box;overflow:auto;scrollbar-width:thin;color:#e7f1ff;background:#0c1626;border:1px solid #304969;border-radius:21px;box-shadow:0 20px 80px #0009;font:14px/1.6 "Microsoft YaHei UI",sans-serif;color-scheme:dark}
+.pilot::backdrop{background:#01071577;backdrop-filter:blur(3px)}
+.pilot header,.pilot form,.pilot nav,.pilot summary{display:flex;gap:8px;align-items:center}
+.pilot header{position:sticky;top:0;padding:16px 0;background:#0c1626;color:#acd7ff;font-size:17px}
+.pilot header small{margin-right:auto;font-size:12px}
+.pilot section{padding:14px 0 5px;border-top:1px solid #25364d}
+.pilot p,.pilot pre,.pilot small{color:#a6bdd9;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
+.pilot input,.pilot select{background:#07101d;border:1px solid #2d4764;color:#e6f3ff;padding:10px;border-radius:10px;width:100%;box-sizing:border-box;min-width:0}
+.pilot-check{display:grid;grid-template-columns:1fr auto;padding:6px 0;border-bottom:1px solid #1e3147;font-size:13px}
+.pilot-check small{grid-column:1/-1;margin:0;font-size:12px}
+.pilot-check b{color:#8abfff}
+.pilot-check b[data-state=通过]{color:#64e5cf}
+.pilot-check b:is([data-state=中断],[data-state=待核对]){color:#ffbf81}
+.pilot summary{cursor:pointer;color:#a3caff;margin:12px 0}
+.pilot nav{flex-wrap:wrap;margin:9px 0}
+.pilot nav button{padding:5px 8px;font-size:12px}
+.pilot button:disabled{opacity:.55}
+.pilot label{display:block;margin-bottom:12px}
+@media(max-width:620px){.pilot-launch{bottom:8px;right:8px;font-size:0;gap:0;padding:11px}}

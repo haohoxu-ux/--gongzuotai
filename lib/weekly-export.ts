@@ -75,12 +75,12 @@ export function exportWeek(week:Week){
   const title="数据统计　"+period+(draft?"　草稿 · 待核对":"");
   const summary:Cell[][]=[[title],["统计周期","账号","平台","视频发布数量","视频播放量","视频点赞量","新增关注人数","私信","评论","转化","备注"]];
   const leads:Cell[][]=[["线索确认　"+period],["统计周期","老师","账号","账号位","来源","昵称或代号","微信状态","备注"]];
-  const works:Cell[][]=[["单篇数据播放量　"+period],["账号","平台","视频发布时间","视频标题","播放量"]];
+  const works:Cell[][]=[["单篇数据播放量　"+period],["账号","平台","视频发布时间","视频标题","累计播放量","累计点赞","累计评论","累计收藏","累计分享","数据时间（北京时间）"]];
   for(const row of week.rows){
     const a=accounts.find(a=>a.id===row.slot)!,d=row.data;
     const name=d.name||a.name+" · "+slotLabel(a),platform=a.platform==="视频号"?"微信视频号":a.platform;
     for(const l of d.leads)leads.push([period,a.name,name,slotLabel(a),l.source,l.alias,l.status,l.note]);
-    for(const w of row.works)works.push([name,platform,w.date+" "+(w.time??""),w.title,w.views]);
+    for(const w of row.capture?.works.length?row.capture.works:row.works)works.push([name,platform,w.date+" "+(w.time??""),w.title,w.views,w.likes??null,w.comments??null,w.saves??null,w.shares??null,w.collected?new Date(w.collected).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):""]);
   }
   const last=Math.max(3,leads.length);
   for(const [i,row] of week.rows.entries()){
@@ -108,9 +108,9 @@ export function exportWeek(week:Week){
     "xl/_rels/workbook.xml.rels":'<Relationships xmlns="'+pkg+'">'+names.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="rId4" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
     "xl/styles.xml":styles,
     "xl/worksheets/sheet1.xml":sheet([17,25,15,16,15,15,17,10,10,10,46],summary,true),
-    "xl/worksheets/sheet2.xml":sheet([26,16,24,68,16],works),
+    "xl/worksheets/sheet2.xml":sheet([26,16,24,58,16,14,14,14,14,24],works),
     "xl/worksheets/sheet3.xml":sheet([24,13,24,18,17,22,15,55],leads)
   };
   const date=week.monday.split("-").map(Number);
-  return {name:"数据统计"+date[0]+"年"+date[1]+"月"+date[2]+"日"+(draft?"-草稿":"")+".xlsx",bytes:zip(files)};
+  return {name:"数据统计"+(week.custom?week.from+"至"+week.to:date[0]+"年"+date[1]+"月"+date[2]+"日")+(draft?"-草稿":"")+".xlsx",bytes:zip(files)};
 }

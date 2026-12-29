@@ -1,3 +1,4 @@
+import {recorder,reason} from "./copilot.ts";
 import {randomUUID} from "node:crypto";
 import {validateVideo} from "./video.ts";
 import {link,copyFile,mkdir,unlink} from "node:fs/promises";
@@ -7,24 +8,24 @@ import type {Page} from "playwright-core";
 import {database,directory,getPlan,mediaPath,slotOf,savedCover} from "./desktop-store.ts";
 import {connection} from "./connections.ts";
 import {dispatchList} from "./delivery.ts";
+import {joinCaption,splitCaption} from "./topics.ts";
 import {checkCaption} from "./plan-check.ts";
 import {requireHandle} from "./identity.ts";
 import {openComposer,prepareFields,requireComposer,checkRedOwner,checkPlatformOwner} from "./composer.ts";
 
 import {fillExtras,validatePictures} from "./publish-extras.ts";
-import {checkMaitian,fillMaitian} from "./maitian-engine.ts";
 
 const base={id:z.uuid(),version:z.int().positive()};
 const upload={confirmed:z.literal(true),timed:z.boolean().optional(),
   covers:z.strictObject({"3x4":z.instanceof(File).optional(),"4x3":z.instanceof(File).optional()}).optional()};
 const schema=z.discriminatedUnion("action",[
-  z.strictObject({...base,...upload,action:z.literal("prepare"),revision:z.uuid(),engine:z.enum(["builtin","maitian"])}),
-  z.strictObject({...base,action:z.literal("preview"),revision:z.uuid(),verifyOwner:z.boolean().optional(),engine:z.enum(["builtin","maitian"]).default("builtin")}),
+  z.strictObject({...base,...upload,action:z.literal("prepare"),revision:z.uuid(),engine:z.literal("builtin")}),
+  z.strictObject({...base,action:z.literal("preview"),revision:z.uuid(),verifyOwner:z.boolean().optional(),engine:z.literal("builtin").default("builtin")}),
   z.strictObject({...base,...upload,action:z.literal("transfer"),key:z.uuid()}),
   z.strictObject({...base,action:z.literal("done"),confirmed:z.literal(true)}),
   z.strictObject({...base,action:z.literal("reset"),confirmed:z.literal(true)}),
 ]);
-type Preview={engine:"builtin"|"maitian";slot:string;id:string;version:number;page:Page;revision:string;expires:number};
+type Preview={engine:"builtin";slot:string;id:string;version:number;page:Page;revision:string;expires:number};
 const local=globalThis as typeof globalThis & {orbitPreviews?:Map<string,Preview>};
 const previews=local.orbitPreviews??=new Map();
 function state(slot:string,id:string){
@@ -38,12 +39,23 @@ export function restoreHandoffs(){
   database().prepare("UPDATE dispatches SET state='partial',note='准备过程中服务中断，请先到平台核对，不会自动重传。' WHERE state='preparing'").run();
 }
 export async function handoff(slot:string,input:unknown,pilot="",open=openComposer,fill=prepareFields){
-  let op=schema.parse(input);
+  const op=schema.parse(input);
+  const log=recorder(slot,op.id,op.version);
+  if(op.action==="done"||op.action==="reset")return execute(slot,op,pilot,open,fill,()=>{});
+  log("发布前检查","检查中");
+  try{return await execute(slot,op,pilot,open,fill,log)}
+  catch(e){log("流程中断","中断",reason(e));throw e}
+}
+async function execute(slot:string,op:z.infer<typeof schema>,pilot:string,open:typeof openComposer,fill:typeof prepareFields,log:ReturnType<typeof recorder>){
+
   const db=database();
   const {id,version}=op,account=slotOf(slot);
   const current=getPlan(slot,id);
   if(!current||current.plan.version!==version)throw Error("计划已修改，请重新打开。");
-  const {plan,media}=current;
+  const {media}=current;
+  const plan={...current.plan};
+  if(account.platform==="小红书"&&!splitCaption(plan.body).body)
+    plan.body=joinCaption(plan.title,splitCaption(plan.body).topics);
   if(!plan.filename||!media)throw Error("请先选择视频。");
   const previous=state(slot,id);
   const file=exportPath(slot,id,plan.filename);
@@ -64,14 +76,16 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
     if(op.revision!==target.revision)throw Error("账号已变化，请重新打开计划。");
     checkCaption(plan,account.platform);
     await validateVideo(mediaPath(media),plan.filename);
-    if(op.engine==="maitian")checkMaitian(plan,account.platform);
     const schedule=plan.date+"T"+plan.time+":00+08:00";
     if(op.action==="prepare"){
       if((op.timed??plan.timed)&&Date.parse(schedule)<=Date.now())throw Error("计划时间已过，请修改定时或明确取消本次定时。");
       await validatePictures(account.platform,op.covers);
     }
+    log("发布前检查","通过","星舰内置");
+    log("打开平台","检查中");
     const page=await open(account.platform,profile,target.handle);
     requireComposer(page,account.platform);
+    log("打开平台","通过","星舰独立窗口");
     const matched=account.platform==="小红书"||(op.action==="prepare"||!!op.verifyOwner)&&await checkPlatformOwner(page,account.platform,target.handle);
     requireComposer(page,account.platform);
     if(connection(slot,pilot).revision!==op.revision||getPlan(slot,id)?.plan.version!==version)
@@ -79,6 +93,7 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
     for(const [k,p] of previews)if(p.slot===slot)previews.delete(k);
     const key=randomUUID();
     previews.set(key,{engine:op.engine,slot,id,version,page,revision:op.revision,expires:Date.now()+600000});
+    if(op.action==="preview"||!matched)log("账号核对",matched?"通过":"待核对","尚未上传，请在发布页确认账号");
     if(op.action==="preview"||!matched)return {key,schedule,engine:op.engine,matched,jobs:dispatchList(slot)};
     // Continue in this request even when opening the platform puts the desk tab to sleep.
     op={action:"transfer",id,version,key,confirmed:op.confirmed,timed:op.timed,covers:op.covers};
@@ -110,6 +125,7 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
   try{
     if(account.platform==="小红书")await checkRedOwner(session.page,target.handle);
     requireComposer(session.page,account.platform);
+    log("账号核对","通过",op.action==="transfer"?"已确认上传":"");
     const path=mediaPath(media);
     await validateVideo(path,plan.filename);
     await mkdir(/* turbopackIgnore: true */ join(directory,"handoff"),{recursive:true});
@@ -119,21 +135,48 @@ export async function handoff(slot:string,input:unknown,pilot="",open=openCompos
     });
     const begin=()=>{
       if(connection(slot,pilot).revision!==session.revision)throw Error("账号已变化，请重新核对。");
+      log("视频与文案","检查中","开始选择视频文件");
       started=true;
     };
-    const plugin=session.engine==="maitian";
-    const result=plugin?await fillMaitian(session.page,account.platform,file,plan,begin,false):
-      await fill(session.page,account.platform,file,plan.title,plan.body,begin);
-    // Both desktop and standalone use the same cover/time pipeline, independent of extension availability.
+    const result=await fill(session.page,account.platform,file,plan.title,plan.body,begin);
+    log("视频与文案","记录","已选择文件，平台处理结果以页面为准");
+    const parts=splitCaption(plan.body);
+    for(const field of ["标题",...(parts.body?["文案"]:[]),...(parts.topics.length?["话题"]:[])]){
+      const ok=result.filled.includes(field)||(field==="话题"&&account.platform!=="小红书"&&result.filled.includes("文案"));
+      log(field,ok?"通过":"待核对",field==="话题"?parts.topics.length+" 个计划话题，请核对平台识别":field==="文案"&&!splitCaption(current.plan.body).body?"已用标题补正文":"");
+    }
+    if(timed||Object.keys(images).length)log("平台同步","检查中","等待视频、封面和定时控件");
+    const grids=new Map<string,string>();
     const extra=await fillExtras(session.page,account.platform,plan,images,timed,()=>{
       if(connection(slot,pilot).revision!==session.revision||getPlan(slot,id)?.plan.version!==version)throw Error("账号或计划已变化");
-    });
+    },(aspect,grid)=>grids.set(aspect,grid));
+    if(timed||Object.keys(images).length){
+      const videoError=extra.warnings.find(x=>x.startsWith("视频"));
+      log("平台同步",videoError?"待核对":"记录",videoError||"已检查平台回显");
+    }
+    for(const k of Object.keys(images)){
+      const name=k==="3x4"?"竖封面":"横封面";
+      const ok=extra.filled.some(x=>x.includes(name));
+      const note=extra.warnings.find(x=>x.includes(name))||"";
+      log(name,ok?"通过":"待核对",ok?"两次预览画面比对通过":/上传框|文件框/.test(note)?"未定位唯一上传框":/页签/.test(note)?"未找到竖封面页签":/弹窗/.test(note)?"编辑窗口未关闭":/平台封面已变化/.test(note)?"二次回读时平台换图":"未确认预览一致，请对照计划图");
+    }
+    for(const [aspect,grid] of grids)log((aspect==="3x4"?"竖":"横")+"图差异","记录",grid);
+    const alerts=await Promise.resolve().then(()=>session.page.locator('[role=alert]:visible,.semi-toast-content:visible,.el-message--error:visible,.ant-message-error:visible').evaluateAll((nodes:Element[])=>nodes.slice(0,6).map(n=>n.textContent||"").join(" "))).catch(()=>"");
+    const alert=alerts.match(/上传失败|系统繁忙|网络异常|格式不支持|登录失效|正文不能为空|请填写正文|封面上传失败|定时设置失败/);
+    if(alert){log("平台提示","待核对",alert[0]);extra.warnings.push(alert[0])}
+    if(timed){
+      const ok=extra.filled.some(x=>x.startsWith("定时"));
+      const detail=extra.warnings.find(x=>x.startsWith("定时"))?.split("（")[1]?.replace("）","")||"请检查视频处理进度和平台限制";
+      log("定时",ok?"通过":"待核对",ok?"已回读北京时间":detail);
+    }
     const warnings=[...("warnings" in result&&Array.isArray(result.warnings)?result.warnings:[]),...extra.warnings];
     const fields=[...result.filled,...extra.filled];
     const filled=fields.length?"已填写"+fields.join("、")+"。":"请手动填写标题和文案。";
     const missing=warnings.length?"请手动核对"+warnings.join("、")+"。":"";
-    finish(result.complete&&!warnings.length?"ready":"partial",(plugin?"麦田助手":"星舰内置")+"已选择视频。"+filled+missing+"请在平台确认上传结果，最后亲自点击发布。");
+    log("人工确认",result.complete&&!warnings.length?"记录":"待核对","请在平台核对后亲自发布，勿重复上传");
+    finish(result.complete&&!warnings.length?"ready":"partial","星舰内置已选择视频。"+filled+missing+"请在平台确认上传结果，最后亲自点击发布。");
   }catch(error){
+    if(started)log("流程中断","中断",reason(error)+"。视频可能已上传，勿重复操作");
     if(started)finish("partial","视频可能已经开始上传。请在平台核对并手动补齐，工作台不会重传。");
     else{
       await unlink(/* turbopackIgnore: true */ file).catch(()=>{});

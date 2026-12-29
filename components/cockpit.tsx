@@ -1,5 +1,6 @@
 "use client";
 
+import {Copilot} from "./copilot";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -283,5 +284,6 @@ export function Cockpit({douyin,initialId,section="home"}:{douyin:DouyinData|nul
       </>}
       {home&&<footer className="flight-foot"><span>{account.name} · {slotLabel(account)}　北京时间</span><span>半自动 · 由你确认发布</span></footer>}
     </main>
+    <Copilot key={ownerKey} slot={account.id}/>
   </div>;
 }

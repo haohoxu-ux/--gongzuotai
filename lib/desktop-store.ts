@@ -16,6 +16,7 @@ export function database(){
     const db=new DatabaseSync(join(directory,"workspace.sqlite"));
     db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS work_dates(slot TEXT,source TEXT,work TEXT,published TEXT,PRIMARY KEY(slot,source,work));
+      CREATE TABLE IF NOT EXISTS account_days(slot TEXT,handle TEXT,day TEXT,views INTEGER NOT NULL,likes INTEGER,comments INTEGER,collected TEXT,PRIMARY KEY(slot,handle,day));
       CREATE TABLE IF NOT EXISTS monitor_periods(slot TEXT,handle TEXT,start TEXT,stats TEXT,PRIMARY KEY(slot,handle,start));
       CREATE TABLE IF NOT EXISTS weekly_stats(monday TEXT NOT NULL,slot TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(monday,slot));
       CREATE TABLE IF NOT EXISTS plans(slot TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, media TEXT, PRIMARY KEY(slot,id));

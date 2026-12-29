@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("学识教育 · 星舰驾驶舱安装程序")]
 [assembly: AssemblyProduct("星舰驾驶舱")]
-[assembly: AssemblyVersion("0.1.2.0")]
+[assembly: AssemblyVersion("0.1.7.0")]
 
 class StarshipInstaller {
     const string Product="学识教育·星舰驾驶舱";
@@ -105,16 +105,26 @@ class StarshipInstaller {
                 Extract(fresh,delegate(int n){});
                 if(!File.Exists(Path.Combine(fresh,Launcher)))return 10;
                 var info=new ProcessStartInfo(Path.Combine(path,Launcher),"--check"){UseShellExecute=false,WorkingDirectory=path,CreateNoWindow=true};
-                using(var p=Process.Start(info)){return p.WaitForExit(45000)?p.ExitCode:3;}
+                using(var p=Process.Start(info)){if(!p.WaitForExit(45000)||p.ExitCode!=0)return 3;}
+                Removal.Install(path);
+                Removal.Remember(path,shortcut);
+                string keep=Path.Combine(path,"本机数据","保留测试.txt");
+                Directory.CreateDirectory(Path.GetDirectoryName(keep));
+                File.WriteAllText(keep,"test");
+                string custom=Path.Combine(path,"app","自建.txt");
+                File.WriteAllText(custom,"test");
+                Removal.Remove(path);
+                if(!File.Exists(custom)||!File.Exists(keep)||File.Exists(shortcut)||File.Exists(Path.Combine(path,Launcher))||File.Exists(Path.Combine(path,@"app\node.exe")))return 11;
+                return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 4;}
         }
-        if(Directory.Exists(Target)) Target+="-0.1.2";
-        if(File.Exists(Shortcut)) Shortcut=Path.Combine(Path.GetDirectoryName(Shortcut),Product+" 0.1.2.lnk");
+        if(Directory.Exists(Target)) Target+="-0.1.7";
+        if(File.Exists(Shortcut)) Shortcut=Path.Combine(Path.GetDirectoryName(Shortcut),Product+" 0.1.7.lnk");
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var form=new Form{Text=Product+" 安装",ClientSize=new Size(560,360),StartPosition=FormStartPosition.CenterScreen,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,Font=new Font("Microsoft YaHei UI",10),Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)};
         var heading=new Label{Text=Product,Location=new Point(24,22),AutoSize=true,Font=new Font(form.Font.FontFamily,16,FontStyle.Bold)};
-        const string intro="Windows x64   ·   0.1.2    约需 120 MB 磁盘空间。\n可以直接输入路径，或点击「浏览」选择其他磁盘和文件夹。";
+        const string intro="Windows x64   ·   0.1.7    约需 120 MB 磁盘空间。\n可以直接输入路径，或点击「浏览」选择其他磁盘和文件夹。";
         var detail=new Label{Text=intro,Location=new Point(26,70),Size=new Size(510,54)};
         var caption=new Label{Text="安装位置",AutoSize=true,Location=new Point(26,130)};
         var location=new TextBox{Text=Target,Location=new Point(28,160),Width=408,AccessibleName="安装位置"};
@@ -149,12 +159,13 @@ class StarshipInstaller {
             int previous=-1;
             try{
                 await Task.Run(()=>Extract(Target,n=>{if(n!=previous){previous=n;bar.BeginInvoke((Action)(()=>bar.Value=n));}}));
+                Removal.Install(Target);
                 installed=true;
                 heading.Text="安装完成";
                 detail.Text="点击「打开驾驶舱」开始使用。\n退出时请右键单击系统托盘中的驾驶舱图标。";
                 start.Text="打开驾驶舱";cancel.Text="完成";
-                hint.Text="本机数据和默认视频目录位于上述安装位置。";
-                if(desktop.Checked)try{CreateShortcut(Shortcut);}catch(Exception ex){detail.Text="安装完成。"+ex.Message+" 可直接从安装目录启动。";}
+                hint.Text="可在 Windows「已安装的应用」中卸载，保留数据和视频。";
+                if(desktop.Checked)try{CreateShortcut(Shortcut);Removal.Remember(Target,Shortcut);}catch(Exception ex){detail.Text="安装完成。"+ex.Message+" 可直接从安装目录启动。";}
             }catch(Exception ex){heading.Text="安装未完成";detail.Text=ex.Message;cancel.Text="关闭";}
             finally{
                 working=false;start.Enabled=true;cancel.Enabled=true;

@@ -1,6 +1,7 @@
 "use client";
 import {slotLabel} from "@/lib/accounts";
-import {checkCaption} from "@/lib/plan-check";
+import {splitCaption} from "@/lib/topics";
+import {checkCaption,titleCheck} from "@/lib/plan-check";
 import {useEffect,useEffectEvent,useRef,useState} from "react";
 import {Check,Upload} from "lucide-react";
 import type {Plan} from "@/lib/local-report";
@@ -10,23 +11,19 @@ import type {Connection} from "@/lib/connections";
 import {PlanCovers,type CoverChanges} from "./plan-covers";
 import {ConnectAccount} from "./connect-account";
 
-export type EngineStatus={available:boolean;version:string};
-export function ManualPublish({quick,consumed,engine,account,plan,connection,job,busy,setBusy,update,outdated,onOutdated}:{
+export function ManualPublish({editTitle,quick,consumed,account,plan,connection,job,busy,setBusy,update,outdated,onOutdated}:{
+  editTitle?:(title:string)=>void;
   quick:boolean;consumed:()=>void;
   outdated:boolean;onOutdated:(value:boolean)=>void;
-  engine?:EngineStatus;account:Account;plan:Plan;connection?:Connection;job?:Dispatch;busy:boolean;
+  account:Account;plan:Plan;connection?:Connection;job?:Dispatch;busy:boolean;
   setBusy:(b:boolean)=>void;update:(jobs:Dispatch[])=>void;
 }){
-  const [copied,setCopied]=useState(false);
-  const [bundle,setBundle]=useState<{dir:string;schedule:string}>();
   const [session,setSession]=useState("");
-  const [choice,setChoice]=useState<"maitian"|"builtin">();
   const [schedule,setSchedule]=useState(false);
   const [timed,setTimed]=useState(!!plan.timed);
   const [covers,setCovers]=useState<CoverChanges>({});
   const [cropping,setCropping]=useState(false);
   const selected=Object.entries(covers).filter(([,data])=>!!data);
-  const plugin=session?choice==="maitian":engine?.available&&choice!=="builtin";
 
   const [action,setAction]=useState<"done"|"reset">();
   const [error,setError]=useState("");
@@ -50,21 +47,12 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
       }).catch(e=>{if(live)setInspection({error:(e as Error).message||"视频检查失败"})});
     return ()=>{live=false};
   },[account.id,plan.id,plan.filename,plan.version,plan.date,plan.time,job,onOutdated]);
+  const title=titleCheck(plan.title,platform);
   let captionError="";
   try{checkCaption(plan,platform)}catch(e){captionError=(e as Error).message}
   const blocked=!inspection||!!inspection.error||!!captionError;
-  async function generate(){
-    setError("");setBusy(true);setProgress("正在生成麦田发布工程…");
-    try{
-      const res=await fetch("/api/local/"+account.id+"?maitian",{method:"POST",headers:{"x-orbit":"desktop","Content-Type":"application/json"},body:JSON.stringify({id:plan.id,version:plan.version})});
-      const result=await res.json();
-      if(!res.ok)throw Error(result.error);
-      setBundle(result);update(result.jobs);
-    }catch(e){setError((e as Error).message)}
-    finally{setBusy(false);setProgress("")}
-  }
   async function send(step:"prepare"|"transfer"|"reset"|"done"){
-    const extra=step==="prepare"?{revision:connection?.revision,engine:plugin?"maitian":"builtin",timed}:
+    const extra=step==="prepare"?{revision:connection?.revision,engine:"builtin",timed}:
       step==="transfer"?{key:session,timed}:{};
     const meta=JSON.stringify({action:step,id:plan.id,version:plan.version,confirmed:true,...extra});
     const headers:Record<string,string>={"x-orbit":"desktop","x-orbit-build":process.env.NEXT_PUBLIC_ORBIT_BUILD||""};
@@ -91,11 +79,10 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
       setProgress(step==="prepare"?"正在核对账号、上传视频并填写内容，请保留平台窗口…":"正在保存…");
       const data=await send(step==="prepare"&&session?"transfer":step);
       if(step==="prepare"&&data.matched===false&&data.key){
-        setChoice(data.engine);
         setSession(data.key);
         return;
       }
-      setBundle(undefined);update(data.jobs);setSession("");setAction(undefined);
+      update(data.jobs);setSession("");setAction(undefined);
       setCovers({});setTimed(false);
     }catch(e){setError((e as Error).message);setSession("")}
     finally{setBusy(false);setProgress("")}
@@ -125,8 +112,12 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
     {!prepared&&job?.state!=="preparing"&&<div className="inspection" aria-live="polite">
       <div><span>账号</span><strong>{connection?.handle||"未登记"}</strong></div>
       <div><span>视频</span><strong data-warn={!!inspection?.error||!!inspection?.repeat}>{inspection?.error||(!inspection?"检查中…":inspection.repeat?"已有相同视频记录":"文件结构正常")}</strong></div>
-      <div><span>文案</span><strong data-warn={!!captionError}>{captionError||"标题和正文符合要求"}</strong></div>
+      <div><span>{title.issue?"标题":"文案"}</span><strong data-warn={!!captionError}>{title.issue||captionError||(platform==="小红书"&&!splitCaption(plan.body).body?"正文自动使用标题":"标题和正文符合要求")}</strong></div>
       <div><span>登录</span><strong>{session?"需人工核对账号":connection?.handle?"上传前自动核对":"待登录"}</strong></div>
+    </div>}
+    {!prepared&&editTitle&&title.issue&&<div className="title-fix">
+      {title.suggestion&&<p>建议标题　{title.suggestion}</p>}
+      <button type="button" disabled={busy} onClick={()=>editTitle(title.suggestion||plan.title)}>{title.suggestion?"采用建议并编辑":"修改标题"}</button>
     </div>}
     {prepared?<>{action?<><p>{action==="done"?"已在平台亲自点击发布？此操作只更新本机记录。":"请先确认平台未发布、未定时，并已关闭原编辑页。重置只清除本机准备记录。"}</p>
       <div className="compose-actions"><button disabled={busy} onClick={()=>setAction(undefined)}>取消</button>
@@ -135,13 +126,10 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
       <button className="reset-prepare" disabled={busy} onClick={()=>setAction("reset")}>{job.state==="manual"?"误标完成？恢复待发布":"未发布，重置记录"}</button></>}</>:
     job?.state==="preparing"?<p>填写中，请保留平台窗口，不要切换账号。</p>:
     !connection?.handle?<><p>请先登记账号，登录完成后关闭登录窗口。</p><ConnectAccount account={account}/></>:
-    <>{!session&&engine?.available&&<div className="engine-switch" role="group" aria-label="填写方式">
-        <button aria-pressed={!!plugin} disabled={busy} onClick={()=>{setChoice("maitian");setError("")}}>麦田助手</button>
-        <button aria-pressed={!plugin} disabled={busy} onClick={()=>{setChoice("builtin");setError("")}}>星舰内置</button>
-      </div>}
+    <>
       {session&&<p role="alert">平台没有显示账号 ID。请先核对专用窗口是 {connection.handle}，再继续上传。</p>}
-      <p>封面和定时由星舰同步。上传后请确认封面预览和时间。</p>
-        <details className="mt-export">
+      <p>星舰内置上传 · 先设置封面，再填写定时，最后由你确认发布。</p>
+        <details className="cover-options">
           <summary>{plan.coverKeys?.length?"沿用计划封面 · "+plan.coverKeys.length+" 张，可临时替换":"添加封面"} {selected.length?" · 已选 "+selected.length+" 张":plan.coverKeys?.length?"":"（可选）"}</summary>
           <PlanCovers temporary disabled={busy} plan={plan} red={platform==="小红书"} changes={covers} onChange={setCovers} onLoading={setCropping}/>
         </details>
@@ -149,13 +137,7 @@ export function ManualPublish({quick,consumed,engine,account,plan,connection,job
           <><p>计划时间已过，需先编辑计划或取消本次定时。</p>{timed&&<button className="quiet-action" onClick={()=>setTimed(false)}>本次不填写定时</button>}</>}
       <p>自动打开发布页，上传视频，填写标题、正文和话题。最后由你点击发布。</p>
       <button className="light-action" disabled={blocked||busy||cropping||timed&&!schedule} onClick={()=>run("prepare")}><Upload size={16}/>{session?"账号正确，继续上传并填写":"上传到"+platform+"并自动填写"}</button></>}
-    {(!prepared||job?.state==="exported")&&!session&&job?.state!=="preparing"&&<details className="mt-export"><summary>导出到麦田工作台</summary>
-      <p>生成单平台工程，在麦田中选择下方目录。请先核对插件当前登录账号，避免两边重复上传。</p>
-      {bundle?<><input readOnly aria-label="麦田工程目录" value={bundle.dir} onFocus={e=>e.currentTarget.select()}/>
-        <p>{bundle.schedule?"工程含定时，请确认平台时间。":"未附加定时，请在平台选择发布时间。"}</p>
-        <button className="quiet-action" onClick={()=>navigator.clipboard.writeText(bundle.dir).then(()=>setCopied(true)).catch(()=>setError("请选择路径手动复制"))}>{copied?"已复制目录":"复制工程目录"}</button></>:
-      <button className="quiet-action" disabled={busy||(!prepared&&blocked)} onClick={generate}>{job?.state==="exported"?"查看原工程目录":"生成麦田工程"}</button>}
-    </details>}
+    <button className="pilot-link" type="button" onClick={()=>window.dispatchEvent(new CustomEvent("open-copilot",{detail:plan.id}))}>星舰副驾 · 查看本条检查</button>
     {busy&&progress&&<p role="status">{progress}</p>}
     {error&&<div className="error-text" role="alert">{error}</div>}
   </div>;

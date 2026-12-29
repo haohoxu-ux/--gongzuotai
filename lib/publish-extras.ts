@@ -2,7 +2,7 @@ import type {Locator,Page} from "playwright-core";
 import type {Account} from "./accounts.ts";
 import type {Plan,Aspect} from "./local-report.ts";
 import {requireComposer} from "./composer.ts";
-import type {Covers} from "./maitian-engine.ts";
+type Covers=Partial<Record<Aspect,File>>;
 
 type Platform=Account["platform"];
 type Media={buffer:Buffer;name:string;mimeType:string};
@@ -66,6 +66,23 @@ async function matchesTime(page:Page,platform:Platform,expected:string){
   const actual=await field.evaluateAll(nodes=>nodes.map(n=>(n as HTMLInputElement).value.trim()).join(" "));
   return actual.replace("T"," ").replace(/\//g,"-").replace(/(\d\d:\d\d):00$/,"$1")===expected;
 }
+async function pickCalendar(page:Page,input:Locator,expected:string,guard:()=>void){
+  guard();
+  await input.click({timeout:2200});
+  const popup=await one(page.locator('.semi-datepicker:visible,.el-picker-panel:visible,[role=dialog][aria-label*=日期]:visible,[class*=date-picker-panel]:visible'));
+  const [date,time]=expected.split(" "),[hour,minute]=time.split(":");
+  const day=popup.locator('[data-date="'+date+'"],[title="'+date+'"],[aria-label="'+date+'"]').filter({visible:true});
+  if(await day.count()!==1||await day.evaluate(n=>!!n.closest('[aria-disabled=true],[disabled],[class*=disabled]')))throw Error("请手动核对日历日期");
+  await clickControl(day,guard);
+  for(const [unit,value] of [["hour",hour],["minute",minute]]){
+    const col=popup.locator('[data-unit='+unit+'],[aria-label="'+(unit==="hour"?"小时":"分钟")+'"]');
+    const item=col.getByText(value,{exact:true}).filter({visible:true});
+    if(await item.count()!==1||await item.evaluate(n=>!!n.closest('[aria-disabled=true],[disabled],[class*=disabled]')))throw Error("请手动核对日历时间");
+    await clickControl(item,guard);
+  }
+  const confirm=popup.getByText(/^(确定|确认)$/).filter({visible:true});
+  if(await confirm.count()===1)await clickControl(confirm,guard);
+}
 async function setTime(page:Page,platform:Platform,expected:string,guard:()=>void){
   const {field,option,red}=timing(page,platform);
   {
@@ -88,7 +105,10 @@ async function setTime(page:Page,platform:Platform,expected:string,guard:()=>voi
     const type=await input.getAttribute("type");
     const value=inputs.length===2?expected.split(" ")[index]:type==="datetime-local"?expected.replace(" ","T"):expected;
     if(await input.inputValue()===value)continue;
-    if(!await input.isEditable())throw Error("请在平台日历中选择时间");
+    if(!await input.isEditable()){
+      if(inputs.length!==1)throw Error("请在平台日历中选择时间");
+      await pickCalendar(page,input,expected,guard);continue;
+    }
     await input.fill(value,{timeout:3000});
     // Some date pickers commit on Enter. Never send Enter inside a form.
     if(type!=="datetime-local"&&await input.evaluate(n=>n.matches(":focus")&&!(n as HTMLInputElement).form)){
@@ -98,23 +118,63 @@ async function setTime(page:Page,platform:Platform,expected:string,guard:()=>voi
     await input.blur({timeout:2000});
   }
   await pause(450);
-  if(!await matchesTime(page,platform,expected))throw Error("平台未接受计划时间");
+  guard();
 }
 
 const modalSelector='[role=dialog]:visible,.semi-modal-content:visible,.d-modal:visible,.weui-desktop-dialog:visible,[class*=cover-modal]:visible,[class*=cover-dialog]:visible';
-const previewSelector='[class*=cover] img,[class*=cover] [style*="background-image"],[class*=cover][style*="background-image"],img[alt*=封面]';
-async function previews(page:Page){
-  return page.locator(previewSelector).filter({visible:true}).evaluateAll(nodes=>nodes.filter(n=>
-    !n.closest('[role=dialog],.semi-modal-content,.d-modal,.weui-desktop-dialog,[class*=cover-modal],[class*=cover-dialog]')
-  ).map(n=>n instanceof HTMLImageElement?(n.complete&&n.naturalWidth?n.currentSrc:""):getComputedStyle(n).backgroundImage)
-    .filter(src=>src&&src!=="none"));
+const previewSelector='[class*=cover] canvas,img[class*=cover],[class*=cover] img,[class*=cover] [style*="background-image"],[class*=cover][style*="background-image"],img[alt*=封面]';
+async function matchesCovers(page:Page,requested:Aspect[],images:Pictures,compare?:(a:Aspect,v:string)=>void){
+  const nodes=page.locator(previewSelector).filter({visible:true});
+  const used=new Set<number>();
+  for(const aspect of requested){
+    let found=false;
+    for(const [index,node] of (await nodes.all()).slice(0,8).entries()){
+      if(used.has(index)||await node.evaluate(n=>!!n.closest('[role=dialog],.semi-modal-content,.d-modal,[class*=cover-modal],[class*=cover-dialog]')))continue;
+      const box=await node.boundingBox({timeout:700});
+      if(!box||box.width>box.height*1.1&&aspect==="3x4"||box.height>box.width*1.1&&aspect==="4x3")continue;
+      const shot=await node.screenshot({timeout:1200,scale:"css"});
+      const match=await page.evaluate(async ([target,actual])=>{
+        async function pixels(data:string){
+          const bmp=await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))]));
+          const canvas=document.createElement("canvas");
+          canvas.width=canvas.height=20;
+          const ctx=canvas.getContext("2d")!;
+          ctx.imageSmoothingQuality="high";
+          ctx.drawImage(bmp,0,0,20,20);
+          bmp.close();
+          return ctx.getImageData(0,0,20,20).data;
+        }
+        const [a,b]=await Promise.all([pixels(target),pixels(actual)]);
+        let error=0,outliers=0;
+        for(let i=0;i<a.length;i+=4){
+          const d=(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]))/3;
+          error+=d;
+          if(d>45)outliers++;
+        }
+        let grid="";
+        for(let y=0;y<20;y+=5)for(let x=0;x<20;x+=5){
+          let sum=0;
+          for(let i=y;i<y+5;i++)for(let j=x;j<x+5;j++){
+            const n=(20*i+j)*4;
+            for(let c=0;c<3;c++)sum+=Math.abs(a[n+c]-b[n+c]);
+          }
+          grid+=sum/75>45?"■":sum/75>24?"▧":"□";
+          if(x===15&&y<15)grid+="/";
+        }
+        return {ok:error/400<24&&outliers<72,grid};
+      },[images[aspect]!.buffer.toString("base64"),shot.toString("base64")]);
+      compare?.(aspect,match.grid);
+      if(match.ok){used.add(index);found=true;break}
+    }
+    if(!found)return false;
+  }
+  return true;
 }
-async function cover(page:Page,platform:Platform,requested:Aspect[],images:Pictures,guard:()=>void){
+async function cover(page:Page,platform:Platform,requested:Aspect[],images:Pictures,guard:()=>void,compare?:(a:Aspect,v:string)=>void){
   const red=platform==="小红书",wx=platform==="视频号";
-  const before=await previews(page);
   if(red){
     await page.locator(".cover .default").first().hover({timeout:2500}).catch(()=>{});
-    await clickControl(await one(page.locator(".cover-edit-entry-text:visible")),guard);
+    await clickControl(await one(page.locator(".cover-edit-entry-text:visible").or(page.getByText("编辑封面",{exact:true}).filter({visible:true})).first(),12000),guard);
   }else if(wx){
     const area=requested[0]==="3x4"?".vertical-cover-wrap":".horizon-cover-wrap";
     await clickControl(await one(page.locator(area+" .edit-btn:visible")),guard);
@@ -132,78 +192,164 @@ async function cover(page:Page,platform:Platform,requested:Aspect[],images:Pictu
     guard();
     if(!red&&!wx){
       const vertical=key==="3x4";
-      const tab=root.getByText(vertical?/^(设置竖封面|竖封面|竖版封面)$/:/^(设置横封面|横封面|横版封面)$/).filter({visible:true});
-      if(vertical||await tab.count()){
+      const tab=root.getByText(vertical?/^(设置竖封面|竖封面|竖版封面)(?:\s*[（(]?3\s*[:：∶]\s*4[）)]?)?$/:/^(设置横封面|横封面|横版封面)$/).filter({visible:true});
+      if(await until(async()=>!!await tab.count(),vertical?6500:500)){
         await clickControl(await one(tab),guard);
-        await pause(550);
-      }
+        await pause(1750);
+      }else if(vertical&&!await root.getByText(/竖封面|竖版封面|3\s*[:：∶]\s*4/).filter({visible:true}).count())throw Error("未定位竖封面页签");
     }
-    const candidates=root.locator('input[type=file][accept*="image" i],input[type=file][accept*="jpg" i],input[type=file][accept*="png" i]');
-    if(!await until(async()=>!!await candidates.count(),5000))throw Error("没有封面文件框");
+    const selector='input[type=file][accept*="image" i],input[type=file][accept*="jpg" i],input[type=file][accept*="png" i],input.semi-upload-hidden-input[type=file]';
+    const upload=root.getByText(/^(上传封面|本地上传|上传图片|从本地上传)$/).filter({visible:true});
+    if(!await root.locator(selector).count()&&await upload.count()===1)await clickControl(upload,guard);
+    const candidates=root.locator(selector);
     const good:Locator[]=[];
-    for(const input of await candidates.all()){
+    if(!await until(async()=>{
+      guard();
+      good.length=0;
+      for(const input of await candidates.all()){
       const valid=await input.evaluate((n,dialog)=>{
         const file=n as HTMLInputElement;
-        if(file.disabled||/video/i.test(file.accept))return false;
+        if(file.disabled||/video/i.test(file.accept)||file.parentElement?.closest('[role=tabpanel][aria-hidden=true],[role=tabpanel][hidden]'))return false;
+        for(let p=file.parentElement;p&&p!==document.body;p=p.parentElement){
+          if(p.matches('[role=tabpanel],[class*=tab-pane],[class*=tabPane]')&&!p.getClientRects().length)return false;
+        }
         let el:Element|null=file;
         for(let i=0;i<6&&el&&el!==document.body;i++,el=el.parentElement){
-          if(el.getAttribute("aria-hidden")==="true"||i>0&&getComputedStyle(el).display==="none"&&el.getAttribute("role")==="tabpanel")return false;
+          if(i>0&&getComputedStyle(el).display==="none"&&el.getAttribute("role")==="tabpanel")return false;
           const label=el.getAttribute("aria-label")||el.textContent||"";
-          if(/参考图|上传正文图片/.test(label)&&!label.includes("上传封面"))return false;
+          if(/参考图|上传正文图片/.test(label))return false;
           if(/上传封面|本地上传|封面图片/.test(label))return true;
         }
         return dialog||!!file.closest('[class*=cover],[class*=crop]');
-      },hasDialog);
+      },hasDialog,{timeout:900}).catch(()=>false);
       if(valid)good.push(input);
-    }
-    if(good.length!==1)throw Error("请核对封面上传框");
+      }
+      return good.length===1;
+    },12000))throw Error("请核对封面上传框");
     guard();
     await good[0].setInputFiles(images[key]!,{timeout:7000});
-    await pause(1000);
-    if(!await until(async()=>!await root.getByText(/^(正在上传|上传中|处理中)/).filter({visible:true}).count(),20000))throw Error("封面仍在处理");
+    await pause(red?2500:1900);
+    let readySince=0;
+    if(!await until(async()=>{
+      guard();
+      const busy=await root.getByText(/^(正在上传|上传中|处理中|图片处理中|上传封面中)/).filter({visible:true}).count()
+        ||await root.locator('[aria-busy=true]:visible,[role=progressbar]:visible:not([aria-valuenow="100"])').count();
+      if(busy){readySince=0;return false}
+      readySince||=Date.now();
+      return Date.now()-readySince>=1150;
+    },30000))throw Error("封面仍在处理");
     if(red){
       const crop=root.getByText("裁剪",{exact:true}).filter({visible:true});
-      if(await crop.count()===1){
+      if(await until(async()=>await crop.count()===1,1600)){
         await clickControl(crop,guard);
-        await clickControl(await one(root.getByText(/^3\s*[:：]\s*4$/).filter({visible:true})),guard);
+        await clickControl(await one(root.getByText(/^3\s*[:：∶]\s*4$/).filter({visible:true})),guard);
+        await pause(1200);
       }
     }
   }
   const finish=root.getByText(wx?/^(确认|完成)$/:/^(完成|确认封面)$/).filter({visible:true});
-  await clickControl(await one(finish),guard);
+  await one(finish,5500);
+  if(!await until(async()=>await finish.isEnabled({timeout:1000}).catch(()=>false),12000))throw Error("封面尚不能保存");
+  await clickControl(finish,guard);
   if(hasDialog&&!await until(async()=>!await dialogs.count(),6000))throw Error("封面弹窗未关闭");
   if(!await until(async()=>{
-    const changed=new Set((await previews(page)).filter(v=>!before.includes(v)));
-    return changed.size>=requested.length;
-  },4500))throw Error("未确认封面预览");
+    guard();
+    return await matchesCovers(page,requested,images,compare).catch(()=>false);
+  },7000))throw Error("未确认封面预览");
+  await pause(1100);
+  guard();
+  if(!await matchesCovers(page,requested,images,compare))throw Error("平台封面已变化");
 }
 
-export async function fillExtras(page:Page,platform:Platform,plan:Plan,images:Pictures,timed:boolean,check:()=>void){
+// Require a quiet interval. A video can show a progress label after the form mounts.
+async function waitForUpload(page:Page,guard:()=>void){
+  let quiet=0;
+  const loading=page.getByText(/^(?:视频)?(?:正在上传|上传中|取消上传|上传过程中|正在转码|转码中|处理中|正在处理视频)/).filter({visible:true});
+  const progress=page.locator('[class*=upload] [role=progressbar]:visible,[class*=upload] progress:visible');
+  const ok=await until(async()=>{
+    guard();
+    if(await page.getByText(/^(视频上传失败|上传失败|视频处理失败|转码失败)/).filter({visible:true}).count())throw Error("视频处理失败");
+    const busy=await loading.count()||await progress.evaluateAll(nodes=>nodes.some(n=>{
+      const value=n.getAttribute("aria-valuenow")??n.getAttribute("value");
+      return value===null||Number(value)<Number(n.getAttribute("aria-valuemax")??n.getAttribute("max")??100);
+    }));
+    if(busy){quiet=0;return false}
+    quiet||=Date.now();
+    return Date.now()-quiet>=1450;
+  },240000);
+  if(!ok)throw Error("视频上传或转码尚未完成");
+}
+
+async function syncTime(page:Page,platform:Platform,expected:string,guard:()=>void){
+  const {field,area}=timing(page,platform);
+  const future=()=>Date.parse(expected.replace(" ","T")+":00+08:00")>Date.now();
+  for(let attempt=0;attempt<2;attempt++){
+    guard();
+    if(!future())throw Error("计划时间已过");
+    if(await page.locator(modalSelector).count())throw Error("请先完成封面编辑");
+    await setTime(page,platform,expected,guard);
+    await pause(1300);
+    guard();
+    if(future()&&await matchesTime(page,platform,expected))return;
+    const rejected=await area.locator('[aria-invalid=true]:visible,[role=alert]:visible,[class*=error]:visible').count();
+    const blank=await field.evaluateAll(nodes=>nodes.length>0&&nodes.every(n=>!(n as HTMLInputElement).value.trim()));
+    if(rejected)throw Error("平台未接受计划时间，请核对允许范围");
+    if(!blank)break;
+  }
+  throw Error("平台清空或更改了定时，请检查允许的时间范围");
+}
+
+export async function fillExtras(page:Page,platform:Platform,plan:Plan,images:Pictures,timed:boolean,check:()=>void,compare?:(a:Aspect,v:string)=>void){
   const guard=()=>{check();requireComposer(page,platform)};
   const filled:string[]=[],warnings:string[]=[];
   const keys=aspects.filter(k=>images[k]);
   const expected=plan.date+" "+plan.time;
   if(!keys.length&&!timed)return {filled,warnings};
   guard();
-  if(!await until(async()=>{
+  try{await waitForUpload(page,guard)}
+  catch(e){
     guard();
-    return !await page.getByText(/^(上传中|取消上传|上传过程中|正在上传视频)/).filter({visible:true}).count();
-  },120000))return {filled,warnings:["视频上传进度",...(keys.length?["封面"]:[]),...(timed?["定时 "+expected]:[])]};
-  let timeSet=false;
-  if(timed){
-    try{await setTime(page,platform,expected,guard);timeSet=true}catch{timeSet=false}
+    return {filled,warnings:[e instanceof Error&&e.message.startsWith("视频")?e.message:"视频进度未确认",...(keys.length?["封面"]:[]),...(timed?["定时 "+expected]:[])]};
   }
   const groups=platform==="视频号"?keys.map(key=>[key]):keys.length?[keys]:[];
+  const verified:Aspect[]=[];
   for(const group of groups){
     const name=group.map(k=>k==="3x4"?"竖封面":"横封面").join("、");
-    try{guard();await cover(page,platform,group,images,guard);filled.push(name)}
-    catch{warnings.push(name+"（预览未确认）")}
+    try{guard();await cover(page,platform,group,images,guard,compare);verified.push(...group)}
+    catch(e){warnings.push(name+"（预览未确认，请核对平台封面）"+(e instanceof Error&&e.message.length<36?e.message:""))}
   }
+  // Saving a cover can remount the editor and discard a previously accepted schedule.
+  let timeOK=false;
   if(timed){
-    await pause(400);
+    try{await syncTime(page,platform,expected,guard);timeOK=true}
+    catch(e){
+      guard();
+      const cause=e instanceof Error&&/^[\u4e00-\u9fa5]/.test(e.message)&&e.message.length<45?e.message:"请检查平台时间控件和允许范围";
+      warnings.push("定时 "+expected+"（"+cause+"）");
+    }
+  }
+  guard();
+  if(verified.length){
+    const ok=await matchesCovers(page,verified,images,compare).catch(()=>false);
+    for(const k of verified){
+      const name=k==="3x4"?"竖封面":"横封面";
+      if(ok)filled.push(name);else warnings.push(name+"（平台封面已变化，请重新核对）");
+    }
+  }
+  if(timeOK){
     guard();
-    if(timeSet&&Date.parse(plan.date+"T"+plan.time+":00+08:00")>Date.now()&&await matchesTime(page,platform,expected).catch(()=>false))filled.push("定时 "+expected);
-    else warnings.push("定时 "+expected+"（请检查平台限制）");
+    if(Date.parse(plan.date+"T"+plan.time+":00+08:00")>Date.now()&&await matchesTime(page,platform,expected).catch(()=>false))filled.push("定时 "+expected);
+    else warnings.push("定时 "+expected+"（最终核对未通过）");
   }
   return {filled,warnings};
+}
+
+export async function handoffInput(request:Request){
+  if(!request.headers.get("content-type")?.startsWith("multipart/form-data"))return request.json();
+  const length=Number(request.headers.get("content-length"));
+  if(!length||length>11*1024*1024)throw Error("每张封面请控制在 5 MB 以内。");
+  const form=await request.formData();
+  const op=JSON.parse(String(form.get("meta")));
+  if(op?.action!=="transfer"&&op?.action!=="prepare")throw Error("仅在确认上传时可以选择封面。");
+  return {...op,covers:Object.fromEntries(aspects.filter(key=>form.has(key)).map(key=>[key,form.get(key)]))};
 }

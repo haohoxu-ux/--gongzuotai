@@ -21,9 +21,11 @@ export const entry=z.strictObject({
 });
 export type Entry=z.infer<typeof entry>;
 export type Lead=Entry["leads"][number];
+export type ReportWork={date:string;time?:string;title:string;views:number|null;likes?:number|null;comments?:number|null;shares?:number|null;saves?:number|null;collected?:string};
+export type Capture={revision:string;works:ReportWork[];source:string;period?:{views:number;likes:number|null;comments:number|null};delta?:{views:number;count:number;at:string;baseline:string;source:string};otherOwner:boolean};
 export type WeeklyRow={slot:string;owner:string;version:number;data:Entry;verified:boolean;updated:string;
-  origin:string;works:{date:string;time?:string;title:string;views:number|null}[]};
-export type Week={monday:string;latest:string;from:string;to:string;rows:WeeklyRow[]};
+  origin:string;works:ReportWork[];capture?:Capture};
+export type Week={custom?:boolean;monday:string;latest:string;from:string;to:string;rows:WeeklyRow[]};
 export function progress(data:Entry){
   const added=data.leads.filter(l=>l.status==="已加微信").length;
   const waiting=data.leads.filter(l=>l.status==="待确认").length;

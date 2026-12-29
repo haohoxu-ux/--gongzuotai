@@ -1,11 +1,11 @@
 "use client";
 import {useEffect,useState} from "react";
 import type {Account} from "@/lib/accounts";
-import type {daily} from "@/lib/maitian";
+import type {daily} from "@/lib/daily";
 import {localTime} from "./common";
 
 type Data=ReturnType<typeof daily>;
-const names:Record<string,string>={mt:"麦田",csv:"报表",studio:"后台"};
+const names:Record<string,string>={mt:"历史导入",csv:"报表",studio:"后台"};
 export function DailyPanel({account,compact=false}:{account:Account;compact?:boolean}){
   const [data,setData]=useState<Data>();
   const [mode,setMode]=useState("csv");
@@ -22,7 +22,7 @@ export function DailyPanel({account,compact=false}:{account:Account;compact?:boo
         const result:Data=await res.json();
         if(!active)return;
         setData(result);setOpts(result.settings);
-        setMode(result.settings.web?"studio":result.settings.path?"mt":"csv");
+        setMode(result.settings.web?"studio":"csv");
       }catch{if(active)setNotice("本机日报加载失败")}
     };
     void load();
@@ -30,8 +30,8 @@ export function DailyPanel({account,compact=false}:{account:Account;compact?:boo
     return ()=>{active=false;clearInterval(timer)};
   },[url]);
   if(!data||!opts)return <p className="flight-note">{notice}</p>;
-  const settings={...opts,web:mode==="studio",path:mode==="mt"?opts.path.trim():""};
-  const invalid=!opts.time||mode==="mt"&&!settings.path;
+  const settings={...opts,web:mode==="studio",path:""};
+  const invalid=!opts.time;
   const changed=Object.keys(settings).some(k=>settings[k as keyof typeof settings]!==data.settings[k as keyof typeof settings]);
   async function run(action:"save"|"pull"){
     setBusy(true);setNotice("");
@@ -48,19 +48,18 @@ export function DailyPanel({account,compact=false}:{account:Account;compact?:boo
   }
   return <section className="flight-card day-card">
     <details>
-      <summary>{compact?"每日监控":"每日数据回传"}　{data.settings.enabled?"每天 "+data.settings.time+" · "+(data.settings.web?"创作者后台":data.settings.path?"麦田":"CSV"):compact?"未开启 · 点此设置":"手动读取"}</summary>
+      <summary>{compact?"每日监控":"每日数据回传"}　{data.settings.enabled?"每天 "+data.settings.time+" · "+(data.settings.web?"创作者后台":"CSV"):compact?"未开启 · 点此设置":"手动读取"}</summary>
       {compact&&<p className="flight-note">要自动读取平台，请选「创作者后台」，勾选每日读取，设置时间并保存。只对当前账号生效。</p>}
       <div className="day-setting">
-        <select aria-label="回传来源" disabled={busy} value={mode} onChange={e=>{setMode(e.target.value);setOpts({...opts,path:opts.path||data.suggestion,enabled:false});setNotice("")}}>
-          <option value="csv">本机 CSV</option><option value="mt">麦田数据库</option><option value="studio">创作者后台 · 试用</option>
+        <select aria-label="回传来源" disabled={busy} value={mode} onChange={e=>{setMode(e.target.value);setOpts({...opts,enabled:false});setNotice("")}}>
+          <option value="csv">本机 CSV</option><option value="studio">创作者后台 · 试用</option>
         </select>
         <label><input type="checkbox" disabled={busy} checked={opts.enabled} onChange={e=>setOpts({...opts,enabled:e.target.checked})}/>每日读取</label>
         <input type="time" aria-label="每日回传时间" disabled={busy} value={opts.time} onChange={e=>setOpts({...opts,time:e.target.value})}/>
-        {mode==="mt"&&<input className="hub-path" aria-label="麦田数据库路径" placeholder="请选择麦田 data 目录下的 hub.db，粘贴完整路径" disabled={busy} value={opts.path} onChange={e=>setOpts({...opts,path:e.target.value})}/>}
         <button className="quiet-action" disabled={busy||!!invalid} onClick={()=>run("save")}>保存设置</button>
         <button className="light-action" disabled={busy||changed||!!invalid} onClick={()=>run("pull")}>{busy?"处理中…":"立即读取"}</button>
       </div>
-      <p className="flight-note">{mode==="mt"?"只读本账号导出并在麦田登记的工程。需麦田完成数据采集。":mode==="studio"?"运行时会打开登录窗口，读取可验证的主页概览和管理页当前载入的作品。需要已登记账号且页面可核对 ID。仅在平台允许时启用。":"更新模板报表并保存到 "+data.csv}　按北京时间运行，需保持工作台开启。</p>
+      <p className="flight-note">{mode==="studio"?"运行时会打开登录窗口，读取可验证的主页概览和管理页当前载入的作品。需要已登记账号且页面可核对 ID。仅在平台允许时启用。":"更新模板报表并保存到 "+data.csv}　按北京时间运行，需保持工作台开启。</p>
       {notice&&<p role="status">{notice}</p>}
     </details>
     {data.log&&<p className="flight-note">{localTime(String(data.log.checked))}　{String(data.log.message)}</p>}

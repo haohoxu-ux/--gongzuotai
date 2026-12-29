@@ -178,42 +178,14 @@ test("抖音定时提交需单条授权，确认回执、取消、账号变更�
 });
 
 const {handoff}=await import("../lib/handoff.ts");
-const {project,exportProject,daily,pullHub}=await import("../lib/maitian.ts");
+const {daily}=await import("../lib/daily.ts");
 const {isComposer,composerURL}=await import("../lib/composer.ts");
 const {normalizeCard,visibleIdentity}=await import("../lib/studio-reader.ts");
-const {DatabaseSync}=await import("node:sqlite");
 function testClip(slot:string){
   const media=randomUUID(),id=randomUUID();
   writeFileSync(mediaPath(media),movie(id));
   return commitPlan(slot,{id,date:"2099-01-01",time:"12:00",filename:"clip.mp4",title:"测试作品的标题",body:"测试正文\n#学业 #选校"},media).plan!;
 }
-test("生成可复用麦田单平台工程，回传按账号隔离、历史去重，昨日增量只计算同一作品",async()=>{
-  const slot="yang-red",p=testClip(slot),key={id:p.id,version:1};
-  const bundle=await exportProject(slot,key);
-  const data=JSON.parse(readFileSync(join(bundle.dir,"publish.json"),"utf8"));
-  assert.deepEqual(data.platforms.xhs.topics,["学业","选校"]);
-  assert.equal(data.platforms.xhs.body,"测试正文");
-  assert.equal((await exportProject(slot,key)).dir,bundle.dir);
-  assert.equal(dispatchList(slot).find(j=>j.id===key.id)?.state,"exported");
-  await assert.rejects(handoff(slot,{...key,action:"preview",revision:randomUUID()}),/已有记录/);
-  assert.equal(project(p,"视频号","t").platforms.channels.body,"测试正文");
-  const path=join(dir,"hub.db"),hub=new DatabaseSync(path);
-  hub.exec("CREATE TABLE metrics(episode_id,platform,day,views,likes,comments,shares,favorites,collected_at)");
-  const add=hub.prepare("INSERT INTO metrics VALUES(?,?,?,?,NULL,NULL,3,2,?)");
-  const day=(n:number)=>new Date(Date.now()-n*86400000).toISOString().slice(0,10);
-  add.run(data.id,"xhs",day(1),130,new Date().toISOString());
-  add.run(data.id,"xhs",day(0),180,new Date().toISOString());
-  add.run(data.id,"douyin",day(0),150,new Date().toISOString());
-  add.run("other","xhs",day(0),200,new Date().toISOString());
-  hub.close();
-  assert.equal(pullHub(slot,path,""),2);
-  assert.equal(pullHub(slot,path,""),2);
-  assert.equal(pullHub("xu-red",path,""),0);
-  assert.equal(daily(slot).history.length,2);
-  assert.equal(daily(slot).history[0].delta,50);
-  assert.equal(daily(slot).history[0].views,180);
-  assert.equal(daily(slot).history[0].likes,null);
-});
 test("准备与发布严格分离，重复提交、错误账号版本、未确认、非创作域均被阻止",async()=>{
   const slot="sun-douyin",plan=testClip(slot);
   const key={id:plan.id,version:1},revision=connection(slot).revision;
@@ -414,17 +386,13 @@ test("小红书创作服务平台兼容账号卡片、分行 ID 和零数据，�
   assert.ok(!visibleIdentity(card,"red"));
 });
 
-test("未安装插件时麦田预览不打开窗口，内置填写会在上传前拒绝无效封面",async()=>{
-  const {engineStatus,handoffInput}=await import("../lib/maitian-engine.ts");
+test("仅接受内置上传，上传前拒绝无效封面",async()=>{
+  const {handoffInput}=await import("../lib/publish-extras.ts");
   const slot="sun-douyin",plan=testClip(slot);
   const op={action:"preview",id:plan.id,version:1,revision:connection(slot).revision};
-  const saved=process.env.ORBIT_MAITIAN_HOME;
-  process.env.ORBIT_MAITIAN_HOME=dir;
-  try{
-    assert.equal(engineStatus("抖音").available,false);
     let opened=0;
     const open=async()=>{opened++;return {isClosed:()=>false,url:()=>composerURL("抖音")} as import("playwright-core").Page};
-    await assert.rejects(handoff(slot,{...op,engine:"maitian"},"",open),/麦田发布助手/);
+    await assert.rejects(handoff(slot,{...op,engine:"external"},"",open));
     assert.equal(opened,0);
     const preview=await handoff(slot,{...op,engine:"builtin"},"",open);
     const transfer={action:"transfer",id:plan.id,version:1,key:preview.key,confirmed:true};
@@ -434,10 +402,6 @@ test("未安装插件时麦田预览不打开窗口，内置填写会在上传�
     const parsed=await handoffInput(new Request("http://localhost/",{method:"POST",body:form,headers:{"Content-Length":"600"}}));
     assert.equal(parsed.covers["3x4"].name,"cover.png");
     await assert.rejects(handoff(slot,parsed),/JPG 或 PNG/);
-  }finally{
-    if(saved===undefined)delete process.env.ORBIT_MAITIAN_HOME;
-    else process.env.ORBIT_MAITIAN_HOME=saved;
-  }
 });
 
 test("手动登记、报表、自动识别遵循同一账号格式，平台验证独立于登记",async()=>{
@@ -694,4 +658,59 @@ test("回收站与归档保留状态、版本、视频防重，禁止还原同�
       assert.ok(!hiddenPlans(slot).some(p=>p.id===id));
     }
   }
+});
+
+test("区间统计按北京时间识别相对发布时间及跨年短日期",()=>{
+  const now=Date.parse("2025-01-01T00:20:00+08:00");
+  const day=(text:string)=>normalizeCard("小红书",{title:"12-30 10:00",text:"12-30 10:00\n"+text,stats:["100","10","2","1","0"],labels:[],url:""},now)?.work.date;
+  assert.equal(day("今天 00:10"),"2025-01-01");
+  assert.equal(day("发布于 昨天 17:00"),"2024-12-31");
+  assert.equal(day("1小时前"),"2024-12-31");
+  assert.equal(day("12-31 15:20"),"2024-12-31");
+});
+test("区间抓取独立保存单日、整周复用并区分累计播放与可比作品",async()=>{
+  const {reportKey,weeklyView,saveWeekly}=await import("../lib/weekly.ts");
+  const {exportWeek}=await import("../lib/weekly-export.ts");
+  const key=reportKey("2025-04-30","2025-05-01"),single=reportKey("2025-05-01","2025-05-01");
+  assert.equal(reportKey("2025-04-28","2025-05-04"),"2025-05-05");
+  for(const [a,b] of [["2025-04-31","2025-05-01"],["2025-05-02","2025-05-01"],["2025-02-01","2999-01-01"]])assert.throws(()=>reportKey(a,b));
+  const db=database(),slot="yang-wechat";
+  const row=(k:string)=>weeklyView(k,null).rows.find(r=>r.slot===slot)!;
+  for(const [day,views] of [["2025-04-29",45],["2025-05-01",61]] as const)
+    db.prepare("INSERT INTO returns_daily VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(slot,"studio",day,"old","旧作品",views,2,3,0,0,day+"T12:00:00Z");
+  db.prepare("INSERT INTO work_dates VALUES(?,?,?,?)").run(slot,"studio","new","2025-04-30");
+  db.prepare("INSERT INTO returns_daily VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(slot,"studio","2025-05-01","new","新作品",99,2,3,0,0,"2025-05-01T12:00:00Z");
+  const r=row(key);
+  assert.equal(r.capture?.delta?.views,16);
+  assert.equal(r.capture?.works[0].views,99);
+  assert.equal(r.data.views,null);
+  assert.equal(row(single).capture?.works.length,0);
+  saveWeekly({slot,monday:key,version:r.version,data:{...r.data,views:120},verified:false});
+  assert.equal(row(key).data.views,120);
+  assert.equal(row(single).data.views,null);
+  assert.match(exportWeek(weeklyView(key,null)).name,/2025-04-30至2025-05-01/);
+});
+
+test("后台日表只汇总完整日期，空白、累计和重复日期不混入统计",async()=>{
+  const {accountDays,storeDays,dayTotals}=await import("../lib/studio-days.ts");
+  const head=["日期","播放量","点赞数","评论量"],one=["2025/5/1","1,020","5","—"],two=["2025-05-02","0","3","0"];
+  assert.deepEqual(accountDays([[head,one,one]]),[]);
+  assert.deepEqual(accountDays([[["日期","累计播放量"],["2025-05-01","100"]]]),[]);
+  const rows=accountDays([[head,one,two]]);
+  storeDays("yang-wechat","test",rows);
+  const totals=dayTotals("yang-wechat","test","2025-05-01","2025-05-02");
+  assert.deepEqual([totals?.views,totals?.likes,totals?.comments],[1020,8,null]);
+  assert.equal(dayTotals("yang-wechat","test","2025-05-01","2025-05-03"),undefined);
+  assert.equal(dayTotals("yang-wechat","other","2025-05-01","2025-05-02"),undefined);
+});
+
+test("标题检查按平台区分过短和过长，不截断正文或数字",async()=>{
+  const {titleCheck}=await import("../lib/plan-check.ts");
+  const title="去新加坡留学前，先要知道的几个阶段.";
+  assert.equal(titleCheck(title,"视频号").suggestion,"去新加坡留学前先要知道的几个阶段");
+  assert.equal(titleCheck(title,"小红书").issue,"");
+  assert.match(titleCheck("留学","视频号").issue,/还差 4 字/);
+  assert.equal(titleCheck("英语成绩6.5分如何申请国外的本科院校","视频号").suggestion,"");
+  assert.equal(titleCheck("🎓".repeat(30),"抖音").issue,"");
+  assert.match(titleCheck("🎓".repeat(31),"抖音").issue,/超出 1 字/);
 });
