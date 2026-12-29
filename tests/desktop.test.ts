@@ -711,6 +711,57 @@ test("标题检查按平台区分过短和过长，不截断正文或数字",asy
   assert.equal(titleCheck(title,"小红书").issue,"");
   assert.match(titleCheck("留学","视频号").issue,/还差 4 字/);
   assert.equal(titleCheck("英语成绩6.5分如何申请国外的本科院校","视频号").suggestion,"");
+  assert.match(titleCheck("2月28日 (1)","视频号").issue,/括号/);
+  assert.equal(titleCheck("2月28日 (1)","视频号").suggestion,"2月28日 1");
+  assert.equal(titleCheck("2月28日 (1)","抖音").issue,"");
   assert.equal(titleCheck("🎓".repeat(30),"抖音").issue,"");
   assert.match(titleCheck("🎓".repeat(31),"抖音").issue,/超出 1 字/);
+});
+
+test("抖音按作品区间和粉丝截止日分别取数，不把指数或净增当总量",async()=>{
+  const {parseCenter}=await import("../lib/douyin-center.ts");
+  const data=parseCenter(["粉丝指数","149","作品数据","统计周期：2026-12-21 至 2026-12-27","投稿量","0","总播放量","37","总点赞量","0","总评论量","0",
+    "粉丝数据","统计周期：2026-12-22 至 2026-12-28","总粉丝量","148","粉丝净增","1"].join("\n"));
+  assert.deepEqual(data.audience,{fans:148,asOf:"2026-12-28"});
+  assert.deepEqual(data.period,{from:"2026-12-21",to:"2026-12-27",posts:0,views:37,likes:0,comments:0});
+  assert.equal(parseCenter("粉丝指数\n149").audience,undefined);
+  const card={title:"作品",text:"作品\n2026年12月03日 23:22\n播放\n836",labels:["播放\n836","点赞\n10"],stats:[],url:""};
+  assert.equal(normalizeCard("抖音",card)?.work.views,836);
+  assert.equal(normalizeCard("抖音",{...card,text:card.text.replace("836","-"),labels:[]})?.work.views,null);
+});
+
+test("监控自定日期含首尾，作品累计与区间播放分开，禁止倒序",async()=>{
+  const {monitor}=await import("../lib/monitor.ts");
+  const slot="yang-wechat",range={from:"2025-03-03",to:"2025-03-03"};
+  const db=database();
+  db.prepare("INSERT OR REPLACE INTO work_dates VALUES(?,?,?,?)").run(slot,"studio","test",range.from);
+  db.prepare("INSERT OR REPLACE INTO returns_daily VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(slot,"studio","2025-03-11","test","测试标题",20,2,3,0,0,"2025-03-11T12:00:00Z");
+  const d=monitor(slot,1,null,range);
+  assert.equal(d.days.length,1);
+  assert.equal(d.workViews,20);
+  assert.ok(d.stats.views==null);
+  assert.equal(monitor(slot,1,null,{...range,to:"2025-03-15"}).days.length,13);
+  assert.throws(()=>monitor(slot,1,null,{...range,to:"2025-03-02"}),/起止日期/);
+});
+
+test("新账号识别读取卡片真实昵称及粉丝，零和缺失分别保留",async()=>{
+  const {parseHomepage}=await import("../lib/studio-sync.ts");
+  const wx=parseHomepage("视频号",["视频号 · 助手","新作者","申请认证","视频号ID:","wx_new","视频0","关注者12"].join("\n"));
+  assert.equal(wx?.nickname,"新作者");
+  assert.equal(wx?.videoCount,0);
+  assert.equal(wx?.fans,12);
+  const red=parseHomepage("小红书",["创作服务平台","新作者","收起侧边栏","新作者","8","关注数","0","粉丝数","33","获赞与收藏","小红书账号: red_new"].join("\n"));
+  assert.equal(red?.fans,0);
+  assert.equal(parseHomepage("视频号","作者\n视频号ID: wx_new")?.fans,undefined);
+});
+
+test("视频号非空作品与每日数据分开解析，日表去重，忽略累计播放列",async()=>{
+  const {channelsDays}=await import("../lib/studio-days.ts");
+  const result=normalizeCard("视频号",{text:"测试视频\n2026年12月01日 10:00\n播放\n1,205\n点赞\n7\n评论\n4",title:"测试视频",stats:[],labels:[],url:""});
+  assert.equal(result?.work.views,1205);
+  assert.equal(result?.work.comments,4);
+  const head=["时间","播放","","","评论","分享","关注"],row=["2026/12/01","106","2","1","3","0","0"];
+  assert.deepEqual(channelsDays([[head,row]]),[{day:"2026-12-01",views:106,likes:null,comments:3}]);
+  assert.deepEqual(channelsDays([[head,row,row]]),[]);
+  assert.deepEqual(channelsDays([[["时间","累计播放","评论","关注"],row]]),[]);
 });

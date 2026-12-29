@@ -1,3 +1,4 @@
+import {centerStats} from "./douyin-center.ts";
 import {dayTotals} from "./studio-days.ts";
 import {z} from "zod";
 import {accounts,teacherAccounts} from "./accounts.ts";
@@ -46,7 +47,8 @@ function collect(slot:string,from:string,to:string,pilot:DouyinData|null){
   const id=record(slot)?.handle||report?.handle||savedOwner(slot);
   const fallback=pilot?.profile.accountId===slot&&(!id||id===pilot.profile.douyinId)?pilot:null;
   const owner=id||fallback?.profile.douyinId||"";
-  const match=[studio?.weekly,storedPeriod(slot,owner,from),fallback?.report?.weekly].find(w=>w?.from===from&&w.to===to)??dayTotals(slot,owner,from,to);
+  const center=centerStats(slot,owner,from,to).period;
+  const match=center??[studio?.weekly,storedPeriod(slot,owner,from),fallback?.report?.weekly].find(w=>w?.from===from&&w.to===to)??dayTotals(slot,owner,from,to);
   let works:WeeklyRow["works"]=(report?.works??fallback?.report?.works??[]).filter(w=>w.date>=from&&w.date<=to)
     .map(({date,time,title,views,likes,comments,saves,shares})=>({date,time,title,views,likes,comments,saves,shares,collected:report?.imported??fallback?.report?.capturedAt}));
   const web=studioWorks(slot,from,to);
@@ -55,7 +57,7 @@ function collect(slot:string,from:string,to:string,pilot:DouyinData|null){
     works=web.map(({date,title,views,likes,comments,shares,saves,collected})=>({date,title,views,likes,comments,shares,saves,collected}));
   const origin=[match?"平台同期数据":"",works.length?"作品清单 · 发布数量":""].filter(Boolean).join(" / ");
   const name=studio?.nickname||report?.nickname||fallback?.profile.nickname||owner;
-  return {works,owner,origin,fromStudio,data:{name,posts:works.length||null,views:match?.views??null,likes:match?.likes??null,
+  return {works,owner,origin,fromStudio,data:{name,posts:center?.posts??(works.length||null),views:match?.views??null,likes:match?.likes??null,
     comments:match?.comments??null,fans:null,messages:null,leads:[],note:"",reviewed:false}};
 }
 export function weeklyReport(day=monday(),pilot:DouyinData|null=null):Week{

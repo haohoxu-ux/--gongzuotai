@@ -777,3 +777,17 @@ body:has(.compose[open]){overflow:hidden}
 .title-hint button:hover,.title-fix button:hover{background:#31557c}
 .title-fix{display:grid;gap:7px;justify-items:start;overflow-wrap:anywhere}
 .title-fix button{padding:8px 12px}
+
+.mon-controls label{display:flex;align-items:center;gap:6px;font-size:13px}
+.mon-controls input[type=date]{color-scheme:dark;background:#101d30;border:var(--hair);border-radius:10px;color:#deedff;padding:9px;max-width:150px}
+.mon-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0;font-size:14px;color:#c4d8f4}
+.mon-counts strong{display:block;color:#93d8ff;font-size:clamp(21px,3vw,30px);font-variant-numeric:tabular-nums;margin:7px 0;overflow-wrap:anywhere}
+.mon-counts small{font-size:12px;color:#9ab0c9}
+.mon-period{font-size:16px;margin:20px 0 10px}
+.mon-link,.mon-alert button{color:#99d4ff;text-decoration:underline}
+.mon-bars{overflow-x:auto;justify-content:flex-start}
+.mon-bars button{min-width:38px}
+@media(max-width:620px){.mon-counts{grid-template-columns:1fr 1fr}.mon-counts>div:last-child{grid-column:1/-1}.mon-overview header{flex-wrap:wrap;gap:5px}.mon-controls input[type=date]{width:128px;padding:6px}}
+
+.mon-controls .mon-identify{min-height:39px;border:1px solid #679cce75;background:#173759;color:#c2e4ff;padding:7px 14px;border-radius:10px}
+.mon-controls .mon-identify:hover{background:#215080}

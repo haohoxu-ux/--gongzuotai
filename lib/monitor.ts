@@ -1,18 +1,21 @@
+import {centerStats} from "./douyin-center.ts";
 import {database,readReport,slotOf} from "./desktop-store.ts";
 import {studioProfile,storedPeriod} from "./studio-sync.ts";
 import {record} from "./connections.ts";
 import {teamData} from "./team-data.ts";
-import {weeklyReport,studioWorks} from "./weekly.ts";
+import {dayTotals} from "./studio-days.ts";
+import {weeklyReport,studioWorks,reportKey} from "./weekly.ts";
 import {monday,plusDays,progress} from "./week-model.ts";
 import type {DouyinData} from "./douyin-snapshot.ts";
 
 type Sample={day:string;work:string;source:string;views:number|null;comments:number|null};
 export function trend(points:Sample[],from:string,end:string){
   const known=new Map(points.map(p=>[p.day+"|"+p.work,p]));
-  return Array.from({length:7},(_,i)=>{
+  const groups=Map.groupBy(points,p=>p.day);
+  return Array.from({length:1+(Date.parse(end)-Date.parse(from))/86400000},(_,i)=>{
     const day=plusDays(from,i);
     let views:number|null=null,comments:number|null=null,n=0,replies=0;
-    for(const p of points){
+    for(const p of groups.get(day)??[]){
       if(p.day!==day||day>end)continue;
       const prev=known.get(plusDays(day,-1)+"|"+p.work);
       if(!prev||prev.source!==p.source)continue;
@@ -22,11 +25,12 @@ export function trend(points:Sample[],from:string,end:string){
     return {day,views,comments,n,replies};
   });
 }
-export function monitor(slot:string,offset:number,pilot:DouyinData|null){
+export function monitor(slot:string,offset:number,pilot:DouyinData|null,range?:{from:string;to:string}){
   slotOf(slot);
   if(!Number.isInteger(offset)||offset<0||offset>4)throw Error("请查看最近五周。");
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
-  const from=plusDays(monday(),-7*offset),to=offset?plusDays(from,6):today;
+  const from=range?.from??plusDays(monday(),-7*offset),to=range?.to??(offset?plusDays(from,6):today);
+  const key=reportKey(from,to);
   const team=teamData(pilot);
   const me=team.find(r=>r.slot===slot)!;
   const id=me.handle||"";
@@ -34,8 +38,9 @@ export function monitor(slot:string,offset:number,pilot:DouyinData|null){
   const report=readReport(slot);
   const fallback=pilot?.profile.accountId===slot&&(!id||pilot.profile.douyinId===id)?pilot.report:null;
   const latest=studio?.weekly??fallback?.weekly;
-  const period=[latest,storedPeriod(slot,id,from)].find(s=>s?.from===from&&s.to===to);
-  const week=offset?weeklyReport(plusDays(from,7),pilot):null;
+  const center=centerStats(slot,id,from,to);
+  const period=center.period??[latest,storedPeriod(slot,id,from)].find(s=>s?.from===from&&s.to===to)??dayTotals(slot,id,from,to);
+  const week=key.startsWith("@")?null:weeklyReport(key,pilot);
   const row=week?.rows.find(r=>r.slot===slot);
   const same=row&&(!row.owner||row.owner===id);
   const entry=same?row.data:null;
@@ -48,13 +53,23 @@ export function monitor(slot:string,offset:number,pilot:DouyinData|null){
   const choices=[...new Set(points.map(p=>p.source))].map(source=>({source,days:trend(points.filter(p=>p.source===source),from,to)}));
   const count=(s:typeof choices[number])=>s.days.filter(d=>d.views!=null).length;
   const best=choices.sort((a,b)=>count(b)-count(a))[0];
+  const daily=database().prepare("SELECT day,views,comments FROM account_days WHERE slot=? AND handle=? AND day BETWEEN ? AND ?").all(slot,id,from,to) as {day:string;views:number;comments:number|null}[];
+  const byDate=new Map(daily.map(d=>[d.day,d]));
+  const days=daily.length?trend([],from,to).map(d=>({...d,...byDate.get(d.day)})):best?.days??trend([],from,to);
   const confirmed=same&&row.verified;
   const p=entry?progress(entry):null;
-  return {from,to,registered:!!record(slot)?.handle,team:team.map(r=>({slot:r.slot,name:r.nickname,linked:!!record(r.slot)?.handle})),me,latest,works,
+  const known=works.filter(w=>w.views!=null);
+  const all=studioWorks(slot,"2000-01-01",today);
+  const readable=all.filter(w=>w.views!=null);
+  const dates=all.map(w=>w.date).sort();
+  const account={fans:center.audience?.fans??studio?.fans,asOf:center.audience?.asOf,totalViews:studio?.totalViews,
+    videoCount:studio?.videoCount,total:all.length,readable:readable.length,views:readable.length?readable.reduce((sum,w)=>sum+w.views!,0):null,
+    earliestDate:dates[0],latestDate:dates.at(-1),observed:all[0]?.collected??studio?.observed};
+  return {from,to,today,account,workViews:known.length?known.reduce((sum,w)=>sum+w.views!,0):null,known:known.length,registered:!!record(slot)?.handle,team:team.map(r=>({slot:r.slot,name:r.nickname,linked:!!record(r.slot)?.handle})),me,latest,works,
     workSource:useWeb?"创作者后台":"本机报表",snapshot:useWeb?web[0].collected:report?.imported??fallback?.capturedAt,
-    source:best?.source,days:best?.days??trend([],from,to),previousOwner:!!row&&!same,
+    source:daily.length?"daily":best?.source,days,previousOwner:!!row&&!same,
     stats:{views:confirmed?entry?.views:period?.views,comments:confirmed?entry?.comments:period?.comments,
-      posts:confirmed?entry?.posts:works.length||null,likes:confirmed?entry?.likes:period?.likes,
+      posts:confirmed?entry?.posts:center.period?.posts??(works.length||(studio?.videoCount===0?0:null)),likes:confirmed?entry?.likes:period?.likes,
       messages:entry?.messages,leads:entry?.leads.filter(l=>l.status==="已加微信"||l.status==="未加微信").length,
       waiting:p?.waiting,added:p?.added,confirmed:!!confirmed},
     coverage:week?.rows.filter(r=>r.verified).length};

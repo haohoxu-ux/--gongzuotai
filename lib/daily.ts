@@ -47,12 +47,15 @@ async function collect(slot:string,opts:Options,pilot:string,once=false,from?:st
   try{
     if(conn.handle&&conn.expected&&conn.handle!==conn.expected)throw Error("登记账号与本机报表不符，停止读取。");
     if(opts.web||once){
-      const studio=await readStudio(slotOf(slot),from,to);
+      const {rows:studio,expected,hasPeriod,empty,dayCount}=await readStudio(slotOf(slot),from,to);
       const ts=new Date();
       if(!current())throw Error("账号或配置变化，未保存。");
       persist(slot,"studio",studio.map(({work,key})=>({...work,work:createHash("sha256").update(key).digest("hex"),day:dateCN(ts.getTime()),collected:ts.toISOString()})));
       const matched=from&&to?studio.filter(r=>r.work.date>=from&&r.work.date<=to).length:studio.length;
-      message=from?studio.length?"已读取 "+studio.length+" 篇，区间内 "+matched+" 篇":"已读取平台日表":"已读取管理页当前载入的 "+studio.length+" 条作品。";
+      const coverage=expected?"（平台列表 "+expected+" 条）":"";
+      message=studio.length?"已读取 "+studio.length+" 条作品"+coverage+(from?"，区间内 "+matched+" 条。":"。"):empty?"已读取账号概况，平台显示 0 条视频。":"已读取账号概况，未取得可核实的作品清单。";
+      if(dayCount)message+=" 已读取 "+dayCount+" 天的账号日表。";
+      if(from&&!hasPeriod)message+=" 本次未取得完整区间统计，保留已有数据。请尝试选择截至昨天的较短区间。";
     }else{
       const path=csvPath(slot),file=await lstat(/* turbopackIgnore: true */ path).catch(()=>null);
       if(!file?.isFile()||file.size>8*1024*1024)throw Error("未找到有效 CSV，请按模板放入对应老师目录。");
@@ -114,7 +117,8 @@ export async function changeReturn(slot:string,input:unknown,pilot:string,from?:
     database().prepare("INSERT OR REPLACE INTO return_config VALUES(?,?)").run(slot,JSON.stringify(op.settings));
   }else if(op.action==="studio"){
     if(connection(slot,pilot).revision!==op.revision)throw Error("账号已变更，请刷新后重试。");
-    return {...daily(slot),notice:await collect(slot,config(slot),pilot,true,from,to)};
+    const notice=await collect(slot,config(slot),pilot,true,from,to);
+    return {...daily(slot),notice};
   }else await collect(slot,config(slot),pilot);
   return daily(slot);
 }

@@ -306,7 +306,19 @@ export function PublishDesk({account,report,full,go,openNew,nickname}:{account:A
     {offline&&!opened&&<p className="error-text" role="alert">无法读取计划，正在重新连接本机服务…</p>}
     {outdated&&!opened&&<button className="quiet-action" onClick={()=>window.location.reload()}>工作台已更新，点击刷新</button>}
     {error&&!opened&&<p className="error-text" role="alert">{error}</p>}
-    <dialog onClose={()=>{setOpened(false);setQuick(undefined);setExecuting(false);setEditing(false);setRow(undefined);setError("");setFile(undefined);setCoverChanges({});setReading(false)}} className={"compose"+(executing&&row?.plan?.filename?" inspect-dialog":"")} ref={modal} onCancel={e=>{if(busy||reading)e.preventDefault()}} aria-label={editing?"新建或修改发布计划":"计划详情"}>
+    <dialog onClose={event=>{
+      // React also delivers close events from the nested cover crop dialog.
+      if(event.target!==event.currentTarget||event.currentTarget.open)return;
+      setOpened(false);
+      setQuick(undefined);
+      setExecuting(false);
+      setEditing(false);
+      setRow(undefined);
+      setError("");
+      setFile(undefined);
+      setCoverChanges({});
+      setReading(false);
+    }} className={"compose"+(executing&&row?.plan?.filename?" inspect-dialog":"")} ref={modal} onCancel={e=>{if(e.target===e.currentTarget&&(busy||reading))e.preventDefault()}} aria-label={editing?"新建或修改发布计划":"计划详情"}>
       <div className="flight-heading"><h2>{editing?(row?"编辑计划":"新建发布"):executing?"发布检查":row?.plan?"计划详情":"抖音排期快照"}</h2><button aria-label="关闭" disabled={busy||reading} onClick={()=>modal.current?.close()}><X/></button></div>
       <div className="compose-owner"><BrandIcon platform={account.platform}/>{account.name} · {slotLabel(account)}{nickname&&" · "+nickname}</div>
       {editing?<form onSubmit={save} key={(row?.plan?.id??"create")+openNew}>

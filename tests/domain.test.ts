@@ -146,3 +146,11 @@ test("一次性导入分别核对作品、排期和受限记录，保留空值�
   assert.throws(()=>verify({scheduled:[...report.scheduled,{...row,title:"新增"}]}),/超过/);
   assert.throws(()=>verify({douyinId:"other"}),/不一致/);
 });
+
+test("拒绝仅凭 AI 或相同标题搬运历史话题",()=>{
+  const match=trainTopics(["未来AI私有化部署","ai能不能写文案"].map(title=>({title,body:"#未来 #ai #私有"})));
+  assert.deepEqual(match("ai能不能写文案"),["AI写作","文案创作","人工智能"]);
+  assert.deepEqual(match("ＡＩ能不能剪视频"),["AI剪辑","视频剪辑","人工智能"]);
+  assert.deepEqual(match("怎么做","用DeepSeek写口播文案\n#未来"),["AI写作","DeepSeek","文案创作","口播"]);
+  for(const title of ["今天聊聊这个","email怎么设置","3月18日 (1)"])assert.deepEqual(match(title),[]);
+});

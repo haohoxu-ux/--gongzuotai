@@ -4,7 +4,8 @@ import type {BrowserContext,Frame,Page,Locator} from "playwright-core";
 import type {Account} from "./accounts.ts";
 import {centers,profilePath} from "./connections.ts";
 import {splitCaption} from "./topics.ts";
-import {fillRedTopics} from "./red-topics.ts";
+import {fillTopics,hasTopic} from "./publish-topics.ts";
+import {waitForVideo,videoState} from "./publish-platforms.ts";
 
 type Platform=Account["platform"];
 const paths:Record<Platform,string>={
@@ -105,17 +106,22 @@ export async function checkPlatformOwner(page:Page,platform:Platform,handle:stri
         await new Promise(resolve=>setTimeout(resolve,350));
         continue;
       }
-      const lines=(await home.locator("body").innerText({timeout:2000}).catch(()=>"")).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+      // Channels renders its shell and the active micro-frontend in separate bodies.
+      const bodies=platform==="视频号"
+        ?await home.locator("body").allInnerTexts()
+        :[await home.locator("body").innerText({timeout:2000}).catch(()=>"")];
+      const lines=bodies.flatMap(text=>text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,70));
       if(lines.some(s=>/^(扫码登录|验证码登录|请先登录|安全验证|请完成验证)$/.test(s))){
         cardWithoutId=false;
         candidate="";
         await new Promise(resolve=>setTimeout(resolve,350));
         continue;
       }
-      const ids=lines.slice(0,70).flatMap((s,i)=>{
+      const ids=lines.flatMap((s,i)=>{
         const match=s.match(pattern);
         return match?[match[1]||lines[i+1]]:[];
       });
+      if(platform==="视频号"&&ids.length>1)throw Error("视频号首页出现多个账号 ID，请核对当前账号。");
       // The empty card can render a label before the account number arrives.
       const id=ids.length===1&&/^[\w.@-]{1,80}$/.test(ids[0]??"")&&/[a-z0-9]/i.test(ids[0])?ids[0]:"";
       cardWithoutId=ids.length===0&&lines.length>4;
@@ -152,7 +158,7 @@ export async function openComposer(platform:Platform,profile:string,handle?:stri
 
 const videoSelector='input[type="file"][accept*="video" i], input[type="file"][accept*="mp4" i], input[type="file"][accept*="mov" i]';
 const titleSelector='input[placeholder*="标题"], textarea[placeholder*="标题"], input[aria-label*="标题"], input[placeholder*="概括"],input[placeholder*="短标题"]';
-const bodySelector='[contenteditable="true"].editor-kit-container,textarea[placeholder*="描述"],textarea[placeholder*="正文"],textarea[placeholder*="介绍"],[contenteditable="true"].ProseMirror,[contenteditable="true"].ql-editor,[contenteditable="true"][data-placeholder*="描述"],[contenteditable="true"][data-placeholder*="正文"],[contenteditable="true"][data-placeholder*="介绍"],[contenteditable="true"][data-placeholder*="作品"],[contenteditable="true"].input-editor';
+const bodySelector='[contenteditable="true"].editor-kit-container,textarea[placeholder*="描述"],textarea[placeholder*="正文"],textarea[placeholder*="介绍"],[contenteditable="true"].ProseMirror,[contenteditable="true"].ql-editor,[contenteditable="true"][data-placeholder*="描述"],[contenteditable="true"][data-placeholder*="正文"],[contenteditable="true"][data-placeholder*="介绍"],[contenteditable="true"][data-placeholder*="作品"],[contenteditable="true"].input-editor,[contenteditable=""].input-editor';
 async function unique(frames:Frame[],selector:string,visible:boolean){
   const found:Locator[]=[];
   for(const frame of frames){
@@ -168,7 +174,7 @@ async function unique(frames:Frame[],selector:string,visible:boolean){
 }
 async function empty(field:Locator,value:string){
   return field.evaluate((node,v)=>{
-    const current=node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement?node.value:node.textContent;
+    const current=node.matches("input,textarea")?(node as HTMLInputElement).value:node.textContent;
     const max=Number(node.getAttribute("maxlength")||"-1");
     return !(current||"").replace(/\u200b/g,"").trim()&&(max<0||v.length<=max);
   },value,{timeout:1500});
@@ -180,10 +186,10 @@ function allowedFrames(page:Page,platform:Platform){
 export async function checkedVideo(page:Page,platform:Platform){
   const frames=allowedFrames(page,platform);
   for(const frame of frames){
-    if(await frame.getByText(/^(扫码登录|请先登录|验证码登录|登录视频号助手|安全验证|请完成验证|继续编辑草稿|恢复草稿)$/).first().isVisible())
+    if(await frame.getByText(/^(扫码登录|请先登录|验证码登录|登录视频号助手|安全验证|请完成验证|继续编辑草稿|恢复草稿|你还有上次未发布的视频，是否继续编辑？)$/).first().isVisible())
       throw Error("平台需要人工处理登录、验证或原有草稿，请先到平台核对。");
     const edits=frame.locator(titleSelector+","+bodySelector);
-    if(await edits.evaluateAll(nodes=>nodes.some(el=>(el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement?el.value:el.textContent)?.trim())))
+    if(await edits.filter({visible:true}).evaluateAll(nodes=>nodes.some(el=>(el.matches("input,textarea")?(el as HTMLInputElement).value:el.textContent)?.replace(/\u200b/g,"").trim())))
       throw Error("当前页面已有内容，请先处理原草稿。");
   }
   const input=await unique(frames,videoSelector,false);
@@ -192,21 +198,39 @@ export async function checkedVideo(page:Page,platform:Platform){
   allowedFrames(page,platform);
   return input;
 }
-export async function prepareFields(page:Page,platform:Platform,file:string,title:string,body:string,begin:()=>void){
-  const caption=splitCaption(body);
-  const native=platform==="小红书"&&caption.topics.length>0;
-  if(native)body=caption.body;
-  const allowed=()=>allowedFrames(page,platform);
+type PreparedFields={
+  complete:boolean;
+  filled:string[];
+  warnings?:string[];
+  verify?:()=>Promise<string[]>;
+};
+
+export async function prepareFields(page:Page,platform:Platform,file:string,title:string,body:string,begin:()=>void):Promise<PreparedFields>{
   const input=await checkedVideo(page,platform);
   begin();
   await input.setInputFiles(file,{timeout:30000});
+  return fillUploadedFields(page,platform,title,body);
+}
+
+export async function fillUploadedFields(page:Page,platform:Platform,title:string,body:string):Promise<PreparedFields>{
+  const caption=splitCaption(body);
+  const native=caption.topics.length>0;
+  if(native)body=caption.body;
+  const allowed=()=>allowedFrames(page,platform);
+  try{
+    await waitForVideo(page,platform,()=>requireComposer(page,platform));
+  }catch(error){
+    requireComposer(page,platform);
+    const cause=error instanceof Error&&error.message.startsWith("视频")?error.message:"视频进度未确认";
+    return {complete:false,filled:[],warnings:[cause]};
+  }
   let heading:Locator|undefined,description:Locator|undefined;
   const until=Date.now()+20000;
   do {
     const live=allowed();
     heading=await unique(live,titleSelector,true);
-    description=body?await unique(live,bodySelector,true):undefined;
-    if(heading&&(!body||description))break;
+    description=body||native?await unique(live,bodySelector,true):undefined;
+    if(heading&&(!(body||native)||description))break;
     await new Promise(resolve=>setTimeout(resolve,400));
   }while(Date.now()<until);
   const filled:string[]=[];
@@ -216,14 +240,40 @@ export async function prepareFields(page:Page,platform:Platform,file:string,titl
     if(!await empty(field,value))continue;
     allowed();
     await field.fill(value,{timeout:3500});
-    const actual=await field.evaluate(node=>node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement?node.value:(node as HTMLElement).innerText,undefined,{timeout:1500});
-    if(actual.trim()===value.trim())filled.push(name);
+    const actual=await field.evaluate(node=>node.matches("input,textarea")?(node as HTMLInputElement).value:(node as HTMLElement).innerText,undefined,{timeout:1500});
+    if(actual.replace(/\u200b/g,"").trim()===value.trim())filled.push(name);
   }
-  const complete=filled.length===(body?2:1);
-  if(native&&description&&filled.includes("文案")){
-    const missing=await fillRedTopics(page,description,caption.topics,allowed);
-    if(missing.length)return {complete:false,filled,warnings:missing};
-    filled.push("话题");
+  const warnings:string[]=[];
+  if(native){
+    const canWrite=description&&(body?filled.includes("文案"):await empty(description,""));
+    const missing=canWrite&&description
+      ?await fillTopics(page,description,caption.topics,allowed,platform)
+      :caption.topics.map(topic=>"#"+topic);
+    if(missing.length)warnings.push("未选中平台话题 "+missing.join(" "));
+    else filled.push("话题");
   }
-  return {complete,filled};
+  if(!filled.includes("标题"))warnings.push("标题未确认");
+  if(body&&!filled.includes("文案"))warnings.push("文案未确认");
+
+  // Re-locate after cover and calendar widgets have remounted the editor.
+  async function verify(){
+    const issues:string[]=[];
+    const frames=allowed();
+    if(!await videoState(page,platform))issues.push("视频处理状态已变化");
+    const currentTitle=await unique(frames,titleSelector,true);
+    if(!currentTitle||await currentTitle.inputValue({timeout:1500})!==title)issues.push("标题已变化");
+    if(platform==="视频号"&&await page.locator(".post-short-title-wrap .error-title:visible").count())
+      issues.push("视频号未接受短标题，请核对字符和长度");
+    if(body||native){
+      const current=await unique(frames,bodySelector,true);
+      if(!current)return [...issues,"文案和话题无法核对"];
+      const text=await current.evaluate(el=>el.matches("textarea")?(el as HTMLTextAreaElement).value:(el as HTMLElement).innerText);
+      if(body&&!text.replace(/\u200b/g,"").trim().startsWith(body.trim()))issues.push("文案已变化");
+      for(const topic of caption.topics){
+        if(!await hasTopic(current,platform,"#"+topic))issues.push("话题未保留 #"+topic);
+      }
+    }
+    return issues;
+  }
+  return {complete:!warnings.length,filled,warnings,verify};
 }

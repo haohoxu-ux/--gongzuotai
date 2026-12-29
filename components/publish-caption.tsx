@@ -23,7 +23,7 @@ export function PublishCaption({title:initialTitle,caption,history,douyin,red=fa
   const [excluded,setExcluded]=useState<string[]>([]);
   const typed=parseTopics(input);
   const selected=uniqueTopics([...manual,...typed]);
-  const suggestions=auto?predict(title).filter(t=>!excluded.includes(t)):[];
+  const suggestions=auto?predict(title,body).filter(t=>!excluded.includes(t)):[];
   const topics=uniqueTopics([...selected,...suggestions]).slice(0,douyin?Math.max(5,selected.length):undefined);
   const shown=topics.filter(t=>manual.includes(t)||!typed.includes(t));
   const value=joinCaption(copyOnly?"":body,topics);
@@ -79,8 +79,8 @@ export function PublishCaption({title:initialTitle,caption,history,douyin,red=fa
         <button type="button" key={t} aria-label={"移除话题 "+t} data-ai={!manual.includes(t)} onClick={()=>remove(t)}>
           <span>#{t}</span><X size={13}/>
         </button>)}</div>}
-      {auto&&<small role="status">{!title.trim()?"输入标题后，自动匹配话题。":!shown.some(t=>!manual.includes(t))?"暂无更多匹配，可以手动添加。":
-        copyOnly?"紫色为推荐话题，点击即可移除。":"紫色话题随标题更新，关闭匹配可只保留手动话题。"}</small>}
+      {auto&&<small role="status">{!title.trim()&&!body.trim()?"输入标题或文案后，自动匹配话题。":!shown.some(t=>!manual.includes(t))?"暂无更多匹配，可以手动添加。":
+        copyOnly?"紫色为推荐话题，点击即可移除。":"根据标题和文案在本机推荐紫色话题，点击可移除。"}</small>}
       {error&&<small role="alert" className="error-text">{error}</small>}
       {copyOnly&&<>
         <button type="button" className="quiet-action" disabled={!value||!!error} onClick={async()=>{

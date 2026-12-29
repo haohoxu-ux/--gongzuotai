@@ -669,9 +669,7 @@ test("数据监控按发布日期列作品、切换账号并直达同周线索�
   await page.setViewportSize({width:963,height:909});
   await page.goto("/team?account=yang-wechat");
   await expect(page.getByLabel("监控账号")).toHaveValue("yang-wechat");
-  await page.getByText(/每日监控/).click();
-  await expect(page.getByLabel("回传来源")).toBeVisible();
-  await page.getByText(/每日监控/).click();
+  await expect(page.getByText(/每日监控/)).toHaveCount(0);
   const data=await (await page.request.get("/api/local/yang-wechat?monitor=1")).json();
   await page.getByRole("button",{name:"导入报表"}).click();
   const report=page.getByRole("dialog",{name:"导入报表"});
@@ -821,4 +819,43 @@ test("视频号标题超长可预览精简建议，确认保存前不改计划�
   await dialog.getByText("保存本机计划").click();
   await expect(page.locator(".launch-row").filter({hasText:short})).toBeVisible();
   expect(uploads).toBe(0);
+});
+
+test("裁剪弹窗关闭后仍保留计划标题和封面",async({page})=>{
+  await page.goto("/?account=sun-douyin");
+  await page.getByRole("button",{name:"添加发布计划"}).click();
+  const form=page.getByRole("dialog",{name:"新建或修改发布计划"});
+  const crop=page.getByRole("dialog",{name:"裁剪封面"});
+  const title=form.getByLabel("标题",{exact:true});
+  await title.fill("封面弹窗回归检查");
+  const buffer=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  await form.getByLabel("竖封面 3∶4",{exact:true}).setInputFiles({name:"封面.png",mimeType:"image/png",buffer});
+  await crop.getByText("使用封面").click({timeout:6000});
+  await expect(title).toHaveValue("封面弹窗回归检查");
+  await form.getByRole("button",{name:"裁剪竖封面 3∶4"}).click();
+  await page.keyboard.press("Escape");
+  await expect(crop).toBeHidden();
+  await expect(title).toHaveValue("封面弹窗回归检查");
+  await expect(form.getByRole("button",{name:"移除竖封面 3∶4"})).toBeVisible();
+  await form.getByRole("button",{name:"关闭",exact:true}).click();
+  await expect(form).toBeHidden();
+});
+
+test("视频号话题按写作意图和正文更新并保留手动选择",async({page})=>{
+  await page.goto("/?account=sun-wechat");
+  await page.getByText("新建发布",{exact:true}).click();
+  const dialog=page.getByRole("dialog");
+  await dialog.getByLabel("标题",{exact:true}).fill("ai能不能写文案");
+  const toggle=dialog.getByRole("button",{name:"AI 匹配"});
+  await toggle.click();
+  const tags=dialog.locator(".topic-list button");
+  await expect(tags).toHaveText(["#AI写作","#文案创作","#人工智能"]);
+  await dialog.getByLabel("移除话题 AI写作").click();
+  await dialog.getByLabel("输入话题").fill("实操分享");
+  await dialog.getByLabel("输入话题").press("Enter");
+  await dialog.getByLabel("发布文案").fill("用DeepSeek写口播文案");
+  await expect(tags).toContainText(["#实操分享","#文案创作","#DeepSeek"]);
+  await expect(dialog.getByText("#AI写作",{exact:true})).toHaveCount(0);
+  await toggle.click();
+  await expect(tags).toHaveText(["#实操分享"]);
 });

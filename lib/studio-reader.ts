@@ -1,13 +1,14 @@
-import {visibleDays,storeDays} from "./studio-days.ts";
+import {readCenter,saveCenter} from "./douyin-center.ts";
+import {visibleDays,storeDays,readChannelsDays} from "./studio-days.ts";
 import {plusDays} from "./week-model.ts";
 import type {Account} from "./accounts.ts";
-import {parseHomepage,recordOverview} from "./studio-sync.ts";
+import {parseHomepage,recordOverview,redMetrics} from "./studio-sync.ts";
 import {centers,record} from "./connections.ts";
 import {newDedicatedPage} from "./composer.ts";
 import type {Work} from "./local-report.ts";
 
 const studios={
-  "抖音":["creator-micro/content/manage",'[class*="video-card-"]'],
+  "抖音":["creator-micro/content/manage",'[class*="video-card-"],[class*="creator-work-card__body-"]'],
   "小红书":["new/note-manager",".note-card"],
   "视频号":["platform/post/list",".post-feed-item"]
 } as const;
@@ -42,8 +43,10 @@ export function normalizeCard(platform:Account["platform"],c:Card,now=Date.now()
   const date=publication(c.title?c.text.replace(c.title,""):c.text,now);
   if(!title||title.length>2000||(!date&&!c.url))return;
   const extract=(pattern:RegExp)=>{
-    for(const label of [...c.labels,...c.text.split("\n")]){
-      if(!pattern.test(label))continue;
+    const lines=c.text.replace(c.title,"").split("\n");
+    const pairs=lines.flatMap((line,i)=>/^(播放量?|浏览量?|观看量?|点赞数?|评论数?|收藏数?|分享数?|转发数?)$/.test(line.trim())?[line+(lines[i+1]??"")]:[]);
+    for(const label of [...c.labels,...lines,...pairs]){
+      if(!label||!pattern.test(label))continue;
       const count=metric(label.replace(pattern,"").replace(/[:：]/g,""));
       if(count!==null)return count;
     }
@@ -56,7 +59,7 @@ export function normalizeCard(platform:Account["platform"],c:Card,now=Date.now()
     comments:x?metric(c.stats[1]):extract(/评论数?/),
     saves:x?metric(c.stats[3]):extract(/收藏数?/),
     shares:x?metric(c.stats[4]):extract(/分享数?|转发数?/)};
-  if(work.views===null)return;
+  if(work.views===null&&!(platform==="抖音"&&date&&/播放\s*[-—]/.test(c.text)))return;
   return {work,key:c.url||JSON.stringify([work.date,work.time,title])};
 }
 export function visibleIdentity(text:string,id:string){
@@ -71,18 +74,22 @@ export async function readStudio(a:Account,from?:string,to?:string){
   const page=await newDedicatedPage(binding.profile).catch(()=>{throw Error("请关闭原登录窗口，检查浏览器安装后重试。")});
   try{
     const home=origin+({"抖音":"creator-micro/home","小红书":"new/home","视频号":"platform"}[a.platform]);
+    const wx=a.platform==="视频号",red=a.platform==="小红书";
     let verifiedName="",needsRecheck=false;
+    let overview:ReturnType<typeof parseHomepage>;
+    const textOfPage=async()=> (await page.locator("body").allInnerTexts()).join("\n");
     async function checkHome(){
       if(!binding)throw Error("请重新登录。");
       await page.goto(home,{waitUntil:"domcontentloaded",timeout:25000});
       const until=Date.now()+8000;
       do{
-        const text=await page.locator("body").innerText({timeout:3000});
+        const text=await textOfPage();
         if(/扫码登录|请先登录|安全验证|验证码登录/.test(text))throw Error("请先登录专用窗口并完成验证。");
         if(page.url().split(/[?#]/)[0].replace(/\/$/,"")===home){
           const snapshot=parseHomepage(a.platform,text);
           if(snapshot&&snapshot.handle!==binding.handle)throw Error("创作者首页账号不一致，停止读取。");
-          if(snapshot&&(snapshot.weekly||Date.now()+500>=until)){
+          if(snapshot&&(snapshot.weekly||wx&&snapshot.fans!=null||Date.now()+500>=until)){
+            overview=snapshot;
             verifiedName=snapshot.nickname;
             recordOverview(a.id,binding.revision,snapshot);
             break;
@@ -91,16 +98,55 @@ export async function readStudio(a:Account,from?:string,to?:string){
         await page.waitForTimeout(350);
       }while(Date.now()<until);
     }
-    if(a.platform!=="视频号")await checkHome();
+    await checkHome();
+    if(!verifiedName)throw Error("请重新登录并核对创作者首页账号。");
+    let redPeriod=overview?.weekly;
+    if(red&&from&&to&&plusDays(from,29)===to){
+      const month=page.getByText("近30日",{exact:true}).first();
+      if(await month.isVisible()){
+        await month.click({timeout:2200});
+        await page.waitForTimeout(1400);
+        const data=redMetrics((await textOfPage()).split("\n").map(s=>s.trim()).filter(Boolean),30);
+        if(data?.from===from&&data.to===to)redPeriod=data;
+      }
+    }
     await page.goto(origin+path,{waitUntil:"domcontentloaded",timeout:30000});
-    const cards=page.locator(selector);
-    await cards.first().waitFor({state:"visible",timeout:18000}).catch(()=>{});
+    let scope=page.mainFrame();
+    if(wx){
+      const deadline=Date.now()+12000;
+      while(Date.now()<deadline){
+        const frame=page.frames().find(f=>f.url().split(/[?#]/)[0]===origin+"micro/content/post/list");
+        if(frame){
+          scope=frame;
+          const ready=await frame.evaluate(sel=>!!document.querySelector(sel)||document.body.innerText.includes("你还没有发表过视频"),selector).catch(()=>false);
+          if(ready)break;
+        }
+        await page.waitForTimeout(300);
+      }
+    }
+    let cards=scope.locator(selector);
+    if(!wx)await cards.first().waitFor({state:"visible",timeout:18000}).catch(()=>{});
+    // New cards have both a legacy wrapper and a nested metrics body. Read only one.
+    const bodies=page.locator('[class*="creator-work-card__body-"]');
+    if(a.platform==="抖音"&&await bodies.count())cards=bodies;
+    if(a.platform==="抖音")await cards.filter({hasText:/播放/}).first().waitFor({state:"visible",timeout:6000}).catch(()=>{});
     const verify=async()=>{
       if(!page.url().startsWith(origin+path)||record(a.id)?.revision!==binding.revision)throw Error("账号发生变化或登录已失效，请重新核对。");
-      const body=await page.locator("body").innerText({timeout:3000});
+      const body=await textOfPage();
       if(/扫码登录|请先登录|安全验证|验证码登录/.test(body))throw Error("登录或验证已过期，请在专用窗口处理。");
       const identity=await page.locator('header,nav,aside,[class*="account-info"],[class*="user-info"],[class*="profile-info"],[class*="author-info"]').allInnerTexts();
+      if(wx){
+        if(!verifiedName||identity.some(t=>/视频号\s*ID\s*[:：]/i.test(t)&&!visibleIdentity(t,binding.handle)))throw Error("视频号账号未核实。");
+        needsRecheck=true;return;
+      }
       if(identity.some(t=>visibleIdentity(t,binding.handle)))return;
+      // Douyin v2 shows only the avatar. Verify the dedicated profile on home
+      // before and after the scan and reject any conflicting visible account.
+      if(a.platform==="抖音"&&verifiedName&&await page.locator('[class*="creator-work-card__body-"]').count()&&
+        !identity.some(t=>/抖音号\s*[:：]/.test(t))){
+        needsRecheck=true;
+        return;
+      }
       // Some management screens only show the nickname. Require an exact header match
       // bracketed by two independent ID checks on this same dedicated page.
       if(!verifiedName||identity.some(t=>/(抖音号|小红书(?:账|帐)?号|账号ID)\s*[:：]/i.test(t))||
@@ -111,7 +157,7 @@ export async function readStudio(a:Account,from?:string,to?:string){
     await verify();
     const readCards=()=>cards.evaluateAll(items=>items.slice(0,500).map(item=>{
       const el=item as HTMLElement;
-      const title=el.querySelector<HTMLElement>('.note-card__title,[class*="video-title"],[class*="video-name"],[class*="post-title"]')?.innerText||"";
+      const title=el.querySelector<HTMLElement>('[class*="creator-work-card__title-"],.note-card__title,[class*="video-title"],[class*="video-name"],[class*="post-title"]')?.innerText||"";
       const url=el.querySelector<HTMLAnchorElement>('a[href*="/video/"],a[href*="/explore/"]')?.pathname||"";
       const labels=Array.from(el.querySelectorAll<HTMLElement>('.data-item,[class*="stat"],[class*="count"],[class*="metric"]')).flatMap(n=>{
         const icon=n.querySelector("use")?.getAttribute("href")||n.querySelector("use")?.getAttribute("xlink:href")||n.querySelector("svg")?.getAttribute("class")||"";
@@ -123,25 +169,40 @@ export async function readStudio(a:Account,from?:string,to?:string){
     await verify();
     const found=new Map<string,NonNullable<ReturnType<typeof normalizeCard>>>();
     const duplicates=new Set<string>();
-    let previous="";
+    let previous="",expected=wx?overview?.videoCount??0:0;
     for(let pass=0;pass<14;pass++){
-      const raw=await readCards();
+      let raw=await readCards();
+      if(a.platform==="抖音"){
+        const until=Date.now()+4000;
+        while(Date.now()<until&&(!raw.length||raw.some(c=>!c.text.includes("播放")))){
+          await page.waitForTimeout(300);
+          raw=await readCards();
+        }
+      }
       const batch=raw.map(c=>normalizeCard(a.platform,c)).filter(r=>r!==undefined);
       const seen=new Set<string>();
       for(const row of batch){
         if(seen.has(row.key))duplicates.add(row.key);
         seen.add(row.key);found.set(row.key,row);
       }
+      if(a.platform==="抖音"){
+        const total=await page.locator('[class*="manage-v2-content-tabs-"]').first().innerText({timeout:500}).catch(()=>"");
+        expected=Number(total.match(/作品\s*[(（](\d+)/)?.[1]);
+        if(expected&&raw.length>=expected)break;
+      }
+      if(wx&&expected&&found.size>=expected)break;
       const marker=JSON.stringify(raw.slice(-3).map(c=>[c.url,c.title,c.text.slice(0,50)]));
-      if(!from||!raw.length||marker===previous||raw.length>=500||pass===13)break;
-      const tail=batch.slice(-4);
-      if(tail.length===4&&tail.every(r=>r.work.date&&r.work.date<from))break;
+      if(!raw.length||marker===previous||raw.length>=500||pass===13)break;
+      if(red){
+        expected=Number((await textOfPage()).match(/全部\s*(\d+)/)?.[1]);
+        if(expected&&raw.length>=expected)break;
+      }
       previous=marker;
       const last=cards.last();
       await last.scrollIntoViewIfNeeded({timeout:2000}).catch(()=>{});
-      await page.waitForTimeout(950);
+      await cards.nth(raw.length).waitFor({state:"attached",timeout:3200}).catch(()=>{});
       if(await cards.count()===raw.length){
-        const next=page.locator('button[aria-label="下一页"],.el-pagination .btn-next,.semi-page-next,.weui-desktop-pagination__next').filter({visible:true});
+        const next=scope.locator('button[aria-label="下一页"],.el-pagination .btn-next,.semi-page-next,.weui-desktop-pagination__next').filter({visible:true});
         if(await next.count()===1&&await next.isEnabled()&&!await next.evaluate(el=>el.matches('[aria-disabled=true],[disabled],.disabled,[class*=disabled]'))){
           await next.click({timeout:2200}).catch(()=>{});
           await page.waitForTimeout(1100);
@@ -150,22 +211,30 @@ export async function readStudio(a:Account,from?:string,to?:string){
       await verify();
     }
     await verify();
-    const rows=[...found.values()].filter(r=>!duplicates.has(r.key));
+    const safe=[...found.values()].filter(r=>!duplicates.has(r.key));
     let hasPeriod=false;
-    const counts=new Map<string,number>();
-    for(const r of rows)counts.set(r.key,(counts.get(r.key)||0)+1);
-    const safe=rows.filter(r=>counts.get(r.key)===1);
-    if(rows.length&&!safe.length)throw Error("作品标识重复，未覆盖历史。");
-    if(needsRecheck){
+    if(found.size&&!safe.length)throw Error("作品标识重复，未覆盖历史。");
+    const wxDays=wx?await readChannelsDays(page,origin).catch(()=>[]):[];
+    const center=red&&redPeriod?{period:{...redPeriod,posts:undefined},audience:undefined}:a.platform==="抖音"&&verifiedName
+      ?await readCenter(page,origin+"creator-micro/data-center/operation",from,to).catch(()=>undefined):undefined;
+    if(needsRecheck||center||wx||red){
       const name=verifiedName;
       verifiedName="";
       await checkHome();
       if(verifiedName!==name||record(a.id)?.revision!==binding.revision)throw Error("未能再次核实账号，历史数据已保留。");
     }
-    if(from&&to){
+    if(center){
+      saveCenter(a.id,binding.revision,binding.handle,center);
+      hasPeriod=!!center.period&&center.period.from===from&&center.period.to===to;
+    }
+    if(wxDays.length){
+      storeDays(a.id,binding.handle,wxDays);
+      if(from&&to)hasPeriod=wxDays.filter(d=>d.day>=from&&d.day<=to).length===1+(Date.parse(to)-Date.parse(from))/86400000;
+    }
+    if(from&&to&&red&&!hasPeriod){
       // Data pages are optional. Keep the verified work list if a platform has no daily table.
       const links=page.getByRole("link",{name:/^(账号分析|账号数据|数据概览|数据总览|数据中心)$/});
-      const href=await links.first().getAttribute("href",{timeout:600}).catch(()=>null);
+      const href=await links.first().getAttribute("href",{timeout:600}).catch(()=>null)??origin+"statistics/account/v2";
       if(href){
         const dest=new URL(href,page.url());
         if(dest.origin===new URL(origin).origin&&/^https:/.test(dest.protocol)){
@@ -186,7 +255,7 @@ export async function readStudio(a:Account,from?:string,to?:string){
         }
       }
     }
-    if(!safe.length&&!hasPeriod)throw Error("未读到可核实的已发布作品或完整日表，历史数据已保留。");
-    return safe;
+    if(!safe.length&&!hasPeriod&&!wxDays.length&&overview?.videoCount!==0&&overview?.fans==null)throw Error("未读到可核实的已发布作品或完整日表，历史数据已保留。");
+    return {rows:safe,expected,hasPeriod,empty:overview?.videoCount===0,dayCount:wxDays.length};
   }finally{await page.close().catch(()=>{})}
 }

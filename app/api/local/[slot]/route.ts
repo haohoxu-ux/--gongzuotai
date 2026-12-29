@@ -77,7 +77,10 @@ export async function GET(request:Request,context:Context){
         "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(file.name)}});
     }
-    if(params.has("monitor"))return answer(monitor(slot,Number(params.get("monitor")),(await loadDouyin()).douyin));
+    if(params.has("monitor")){
+      const range=params.has("from")||params.has("to")?{from:params.get("from")??"",to:params.get("to")??""}:undefined;
+      return answer(monitor(slot,Number(params.get("monitor")),(await loadDouyin()).douyin,range));
+    }
     if(slot==="team")return answer(teamData((await loadDouyin()).douyin));
     if(slot==="health")return answer({app:"orbit-local-v1"});
     const account=slotOf(slot);

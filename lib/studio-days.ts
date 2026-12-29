@@ -55,3 +55,32 @@ export function dayTotals(slot:string,handle:string,from:string,to:string){
     .get(slot,handle,from,to) as {n:number;views:number;likes:number|null;comments:number|null;collected:string};
   if(row.n===1+(Date.parse(to)-Date.parse(from))/86400000)return row;
 }
+
+export function channelsDays(tables:string[][][]){
+  // Only the all-video analytics table uses these short labels.
+  return accountDays(tables.filter(([head])=>head?.[0]==="时间"&&head[1]==="播放"&&head.includes("评论")&&head.includes("关注"))
+    .map(([head,...rows])=>[["日期","播放量",...head.slice(2)],...rows]));
+}
+
+export async function readChannelsDays(page:Page,origin:string){
+  await page.goto(origin+"platform/statistic/post",{waitUntil:"domcontentloaded",timeout:20000});
+  const deadline=Date.now()+13000;
+  let requested=false,days:Day[]=[];
+  while(Date.now()<deadline){
+    await page.waitForTimeout(400);
+    const frame=page.frames().find(f=>f.url().split(/[?#]/)[0]===origin+"micro/statistic/post");
+    if(!frame||page.url().split(/[?#]/)[0]!==origin+"platform/statistic/post")continue;
+    const result:{requested:boolean;tables:string[][][]}|undefined=await frame.evaluate((select:boolean)=>{
+      if(!document.body.innerText.includes("数据详情"))return;
+      const labels=Array.from(document.querySelectorAll("label")).filter(el=>el.innerText.trim()==="近30天"&&el.querySelector("input[type=radio]"));
+      if(select&&labels.length===3)labels[2].click();
+      return {requested:labels.length===3,tables:Array.from(document.querySelectorAll("table")).map(t=>Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim())))};
+    },!requested);
+    if(!result)continue;
+    requested||=result.requested;
+    const current=channelsDays(result.tables);
+    if(current.length>days.length)days=current;
+    if(days.length>=30||days.length&&!requested)break;
+  }
+  return days;
+}

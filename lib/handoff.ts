@@ -139,15 +139,16 @@ async function execute(slot:string,op:z.infer<typeof schema>,pilot:string,open:t
       started=true;
     };
     const result=await fill(session.page,account.platform,file,plan.title,plan.body,begin);
-    log("视频与文案","记录","已选择文件，平台处理结果以页面为准");
+    const videoWarning=result.warnings?.find(item=>item.startsWith("视频"));
+    log("视频与文案",videoWarning?"待核对":"记录",videoWarning||"已核对视频处理状态");
     const parts=splitCaption(plan.body);
     for(const field of ["标题",...(parts.body?["文案"]:[]),...(parts.topics.length?["话题"]:[])]){
-      const ok=result.filled.includes(field)||(field==="话题"&&account.platform!=="小红书"&&result.filled.includes("文案"));
-      log(field,ok?"通过":"待核对",field==="话题"?parts.topics.length+" 个计划话题，请核对平台识别":field==="文案"&&!splitCaption(current.plan.body).body?"已用标题补正文":"");
+      const ok=result.filled.includes(field);
+      log(field,ok?"通过":"待核对",field==="话题"?parts.topics.length+" 个计划话题，已检查实体标签":field==="文案"&&!splitCaption(current.plan.body).body?"已用标题补正文":"");
     }
     if(timed||Object.keys(images).length)log("平台同步","检查中","等待视频、封面和定时控件");
     const grids=new Map<string,string>();
-    const extra=await fillExtras(session.page,account.platform,plan,images,timed,()=>{
+    const extra=videoWarning?{filled:[] as string[],warnings:["视频未就绪，已停止后续填写"]}:await fillExtras(session.page,account.platform,plan,images,timed,()=>{
       if(connection(slot,pilot).revision!==session.revision||getPlan(slot,id)?.plan.version!==version)throw Error("账号或计划已变化");
     },(aspect,grid)=>grids.set(aspect,grid));
     if(timed||Object.keys(images).length){
@@ -169,7 +170,9 @@ async function execute(slot:string,op:z.infer<typeof schema>,pilot:string,open:t
       const detail=extra.warnings.find(x=>x.startsWith("定时"))?.split("（")[1]?.replace("）","")||"请检查视频处理进度和平台限制";
       log("定时",ok?"通过":"待核对",ok?"已回读北京时间":detail);
     }
-    const warnings=[...("warnings" in result&&Array.isArray(result.warnings)?result.warnings:[]),...extra.warnings];
+    const finalIssues=await result.verify?.()??[];
+    for(const issue of finalIssues)log("最终核对","待核对",issue);
+    const warnings=[...(result.warnings??[]),...extra.warnings,...finalIssues];
     const fields=[...result.filled,...extra.filled];
     const filled=fields.length?"已填写"+fields.join("、")+"。":"请手动填写标题和文案。";
     const missing=warnings.length?"请手动核对"+warnings.join("、")+"。":"";

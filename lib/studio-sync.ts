@@ -6,7 +6,7 @@ import {database,slotOf} from "./desktop-store.ts";
 import {connection,record,updateConnection,studioTool,pendingLogin} from "./connections.ts";
 
 type Period={from:string;to:string;views:number;visits:number;netFans:number;likes:number;shares:number;comments:number;exposure?:number;saves?:number};
-type Snapshot={unread?:number;handle:string;nickname:string;weekly?:Period;latest?:{title:string;views:number;likes:number;comments:number;shares:number}};
+type Snapshot={videoCount?:number;fans?:number;fanIndex?:number;totalViews?:number;unread?:number;handle:string;nickname:string;weekly?:Period;latest?:{title:string;views:number;likes:number;comments:number;shares:number}};
 export type StudioProfile=Snapshot & {observed:string};
 
 function count(lines:string[],label:string){
@@ -49,7 +49,7 @@ function redNickname(lines:string[],at:number){
   if(name&&!["发布笔记","笔记管理","关注数","粉丝数","获赞与收藏"].includes(name))return name;
 }
 
-function redMetrics(lines:string[]):Period|undefined{
+export function redMetrics(lines:string[],length=7):Period|undefined{
   const start=lines.findIndex(line=>line.startsWith("统计周期"));
   if(start<0)return;
   const end=lines.indexOf("创作话题",start);
@@ -62,7 +62,7 @@ function redMetrics(lines:string[]):Period|undefined{
   if(dates[2]>today.slice(5))year--;
   const to=year+"-"+dates[2];
   const from=(dates[1]>dates[2]?year-1:year)+"-"+dates[1];
-  if(Date.parse(to)-Date.parse(from)!==6*86400000)return;
+  if(Date.parse(to)-Date.parse(from)!==(length-1)*86400000)return;
   const [views,visits,netFans,likes,comments,shares,exposure,saves]=
     ["观看数","主页访客","净涨粉","点赞数","评论数","分享数","曝光数","收藏数"].map(key=>count(block,key));
   if(views==null||visits==null||netFans==null||likes==null||comments==null||shares==null)return;
@@ -82,7 +82,7 @@ export function parseHomepage(platform:Account["platform"],text:string):Snapshot
   if(indices.length!==1||indices[0]<1||indices[0]>70)return;
   const at=indices[0];
   const handle=lines[at].match(pattern)?.[1]||lines[at+1];
-  const nickname=platform==="小红书"?redNickname(lines,at):lines[at-1];
+  const nickname=platform==="小红书"?redNickname(lines,at):platform==="视频号"&&/^(申请认证|去认证|已认证)$/.test(lines[at-1])?lines[at-2]:lines[at-1];
   if(!handle||!validHandle(platform,handle)||!nickname||nickname.length>80||/^(首页|退出登录|账号信息|账号管理|个人资料)$/.test(nickname))return;
   // Only trust an explicit unread direct-message count. Generic notifications include likes and comments.
   const badge=lines.join("\n").match(/(?:^|\n)(?:未读私信(?:数)?|私信未读(?:数)?)[：: \t]*(?:\n)?([0-9]{1,8})(?:\n|$)/);
@@ -90,10 +90,20 @@ export function parseHomepage(platform:Account["platform"],text:string):Snapshot
   if(platform==="抖音"){
     const profile=lines.slice(at,at+16);
     if(!profile.includes("关注")||!profile.includes("获赞")||!profile.some(s=>s==="粉丝"||s==="粉丝指数"))return;
-    return {handle,nickname,...inbox,...douyinMetrics(lines)};
+    return {handle,nickname,...inbox,...douyinMetrics(lines),fans:count(profile,"粉丝")??count(profile,"粉丝数"),
+      fanIndex:count(profile,"粉丝指数"),totalViews:count(profile,"累计播放量")??count(profile,"总播放量")};
   }
-  if(platform==="小红书")return {nickname,handle,...inbox,weekly:redMetrics(lines.slice(at+1))};
-  return {nickname,handle,...inbox};
+  if(platform==="小红书"){
+    const i=lines.lastIndexOf("粉丝数",at);
+    const raw=i>0?lines[i-1].replace(/[,，]/g,""):"";
+    return {nickname,handle,...inbox,fans:/^\d{1,14}$/.test(raw)?Number(raw):undefined,weekly:redMetrics(lines.slice(at+1))};
+  }
+  const profile=lines.slice(at,at+8).join("\n");
+  const figure=(label:string)=>{
+    const raw=profile.match(new RegExp("(?:^|\\n)"+label+"\\s*([0-9,，]+)(?:\\n|$)"))?.[1];
+    return raw?Number(raw.replace(/[,，]/g,"")):undefined;
+  };
+  return {nickname,handle,...inbox,fans:figure("关注者"),videoCount:figure("视频")};
 }
 
 export function studioProfile(slot:string):StudioProfile|null{
@@ -162,7 +172,7 @@ export async function syncHomepage(slot:string,pilot:string,read=readHomepage,ti
   const old=studioProfile(slot);
   archivePeriod(slot,old);archivePeriod(slot,snapshot);
   const next={...snapshot,weekly:snapshot.weekly??old?.weekly,latest:snapshot.latest??old?.latest};
-  if(old&&old.unread===next.unread&&old.nickname===next.nickname&&JSON.stringify(old.weekly)===JSON.stringify(next.weekly)&&JSON.stringify(old.latest)===JSON.stringify(next.latest))return true;
+  if(old&&old.videoCount===next.videoCount&&old.fans===next.fans&&old.fanIndex===next.fanIndex&&old.totalViews===next.totalViews&&old.unread===next.unread&&old.nickname===next.nickname&&JSON.stringify(old.weekly)===JSON.stringify(next.weekly)&&JSON.stringify(old.latest)===JSON.stringify(next.latest))return true;
   const profile:StudioProfile={...next,observed:new Date().toISOString()};
   database().prepare("INSERT OR REPLACE INTO studio_profiles VALUES(?,?,?)").run(slot,snapshot.handle,JSON.stringify(profile));
   return true;
